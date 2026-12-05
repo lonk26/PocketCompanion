@@ -167,8 +167,10 @@ toy_spawned          = 0;
 toys                 = [];      // structs: { tx, ty, speed, kind, spin }
 toy_mochi_x          = 640;
 toy_rewards_applied  = false;   // guards the end-of-round reward
-toy_reward_coins     = 0;
-toy_reward_happiness = 0;
+toy_reward_coins     = 0;       // the one capped payout for the last round
+toy_reward_happiness = 0;       // actual Happiness increase (stops at 100)
+toy_coins_before     = 0;       // balance just before and after the payout,
+toy_coins_after      = 0;       // shown on the results screen
 
 // True when a toy (a circle of toy_radius at _tx, _ty) overlaps Mochi's drawn
 // body ellipse with its centre at _body_x. The test point on the ellipse
@@ -230,21 +232,51 @@ screen_buttons = {
 // hover and clicks and is drawn greyed out.
 
 // ---------------------------------------------------------------------------
-// Heading font
+// Test Stats panel (debug runs only)
 // ---------------------------------------------------------------------------
-// Large labels look blurry when the small default font is scaled up. If a
-// font asset named fnt_heading exists, headings are drawn with it at native
-// size; otherwise they fall back to the scaled default font.
-heading_font = -1;
-if (asset_get_type("fnt_heading") == asset_font)
+// The care screen gets a "Test Stats" button only when debug_mode is true.
+// It is added at the end of the list, so the Feed (0) and Play (3) indexes
+// used in Step do not change.
+if (debug_mode)
 {
-    heading_font = asset_get_index("fnt_heading");
+    array_push(screen_buttons.care,
+        { label: "Test Stats", action: "dbg_open", x1: 40, y1: 16, x2: 220, y2: 60 });
 }
 
-// Draw a heading with the current colour and alignment
+debug_panel_open  = false;
+debug_stat_names  = ["Fullness", "Happiness", "Energy"];
+debug_values      = [75, 75, 75];   // working copy; real stats change on Apply
+debug_drag_row    = -1;             // slider being dragged, or -1
+debug_hover_index = -1;             // index into debug_buttons, or -1
+
+debug_panel    = { x1: 390, y1: 150, x2: 890, y2: 550 };
+debug_track_x1 = 476;
+debug_track_x2 = 804;
+debug_label_y  = [228, 303, 378];   // label row; the slider sits 40 px lower
+
+debug_buttons = [];
+for (var _r = 0; _r < 3; _r++)
+{
+    var _track_y = debug_label_y[_r] + 40;
+    array_push(debug_buttons, { label: "-", action: "dbg_minus", row: _r, x1: 420, y1: _track_y - 18, x2: 456, y2: _track_y + 18 });
+    array_push(debug_buttons, { label: "+", action: "dbg_plus",  row: _r, x1: 824, y1: _track_y - 18, x2: 860, y2: _track_y + 18 });
+}
+array_push(debug_buttons, { label: "Apply",  action: "dbg_apply",  row: -1, x1: 430, y1: 474, x2: 620, y2: 524 });
+array_push(debug_buttons, { label: "Cancel", action: "dbg_cancel", row: -1, x1: 660, y1: 474, x2: 850, y2: 524 });
+
+// ---------------------------------------------------------------------------
+// Heading font
+// ---------------------------------------------------------------------------
+// Headings use the fnt_heading asset (Comic Sans MS Bold, 28 pt) at native
+// size, so they stay sharp. Body text keeps the default font. The direct
+// reference also makes sure the asset is always included in the build.
+heading_font = fnt_heading;
+
+// Draw a heading with the current colour and alignment, then restore the
+// body font. Falls back to the scaled default font if the asset is unusable.
 draw_heading = function(_x, _y, _text, _fallback_scale)
 {
-    if (heading_font != -1)
+    if (font_exists(heading_font))
     {
         draw_set_font(heading_font);
         draw_text(_x, _y, _text);
@@ -262,6 +294,13 @@ draw_heading = function(_x, _y, _text, _fallback_scale)
 save_version   = 1;
 save_file_name = "pocket_companion_save.json";
 save_temp_name = "pocket_companion_save.tmp";
+if (debug_mode)
+{
+    // Debug runs (F6) use their own save, so testing extreme values or a
+    // corrupt file never touches the normal save
+    save_file_name = "pocket_companion_save_debug.json";
+    save_temp_name = "pocket_companion_save_debug.tmp";
+}
 has_save       = false;     // true when a valid save exists on disk
 
 autosave_interval = 10;     // seconds between saves while caring for Mochi

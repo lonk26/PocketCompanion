@@ -71,19 +71,115 @@ var _state_before = game_state;
 var _action = "";
 var _save_now = false;
 
-if (keyboard_check_pressed(vk_escape))
+// While the Test Stats panel is open it takes all input, so nothing clicks
+// through to the care controls underneath
+var _modal = (debug_mode && debug_panel_open);
+
+if (_modal)
 {
-    switch (game_state)
+    hover_action = "";
+    debug_hover_index = -1;
+    for (var _d = 0; _d < array_length(debug_buttons); _d++)
     {
-        case "toy_ready":   _action = "toy_cancel"; break;
-        case "toy_play":    _action = "toy_quit";   break;
-        case "toy_results": _action = "toy_done";   break;
+        var _db = debug_buttons[_d];
+        if (point_in_rectangle(_mx, _my, _db.x1, _db.y1, _db.x2, _db.y2))
+        {
+            debug_hover_index = _d;
+            break;
+        }
+    }
+
+    var _over_track = -1;
+    for (var _row = 0; _row < 3; _row++)
+    {
+        var _track_y = debug_label_y[_row] + 40;
+        if (point_in_rectangle(_mx, _my, debug_track_x1 - 12, _track_y - 16, debug_track_x2 + 12, _track_y + 16))
+        {
+            _over_track = _row;
+        }
+    }
+
+    if (keyboard_check_pressed(vk_escape))
+    {
+        // Same as Cancel
+        debug_panel_open = false;
+        debug_drag_row = -1;
+    }
+    else if (mouse_check_button_pressed(mb_left))
+    {
+        if (debug_hover_index >= 0)
+        {
+            var _pressed = debug_buttons[debug_hover_index];
+            switch (_pressed.action)
+            {
+                case "dbg_minus":
+                    debug_values[_pressed.row] = max(0, debug_values[_pressed.row] - 1);
+                    break;
+
+                case "dbg_plus":
+                    debug_values[_pressed.row] = min(100, debug_values[_pressed.row] + 1);
+                    break;
+
+                case "dbg_apply":
+                    // Write straight into the real stats that the care logic,
+                    // the starving check and saving all read
+                    fullness  = clamp(debug_values[0], stat_min, stat_max);
+                    happiness = clamp(debug_values[1], stat_min, stat_max);
+                    energy    = clamp(debug_values[2], stat_min, stat_max);
+                    debug_panel_open = false;
+                    debug_drag_row = -1;
+                    _save_now = true;
+                    break;
+
+                case "dbg_cancel":
+                    // Discard the working copy; real stats are untouched
+                    debug_panel_open = false;
+                    debug_drag_row = -1;
+                    break;
+            }
+        }
+        else if (_over_track >= 0)
+        {
+            debug_drag_row = _over_track;
+        }
+    }
+
+    // Dragging a slider sets a whole number from 0 to 100
+    if (debug_panel_open && debug_drag_row >= 0)
+    {
+        if (mouse_check_button(mb_left))
+        {
+            var _fraction = clamp((_mx - debug_track_x1) / (debug_track_x2 - debug_track_x1), 0, 1);
+            debug_values[debug_drag_row] = round(_fraction * 100);
+        }
+        else
+        {
+            debug_drag_row = -1;
+        }
+    }
+
+    // Hand cursor over panel controls
+    if (debug_panel_open && (debug_hover_index >= 0 || _over_track >= 0 || debug_drag_row >= 0))
+    {
+        hover_action = "debug_panel";
     }
 }
-
-if (_action == "" && hover_action != "" && mouse_check_button_pressed(mb_left))
+else
 {
-    _action = hover_action;
+    if (keyboard_check_pressed(vk_escape))
+    {
+        switch (game_state)
+        {
+            case "toy_ready":   _action = "toy_cancel"; break;
+            case "toy_play":    _action = "toy_quit";   break;
+            case "toy_results": _action = "toy_done";   break;
+        }
+    }
+
+    if (_action == "" && hover_action != "" && mouse_check_button_pressed(mb_left))
+    {
+        _action = hover_action;
+    }
 }
 
 switch (_action)
@@ -161,6 +257,17 @@ switch (_action)
         game_state = "toy_ready";
         break;
 
+    case "dbg_open":
+        // The button only exists in debug runs; checked again here anyway
+        if (debug_mode)
+        {
+            debug_panel_open = true;
+            debug_values = [round(fullness), round(happiness), round(energy)];
+            debug_drag_row = -1;
+            debug_hover_index = -1;
+        }
+        break;
+
     case "menu":
         // Pet state is kept for the session and saved to disk
         game_state = "title";
@@ -181,6 +288,8 @@ switch (_action)
         toy_rewards_applied  = false;
         toy_reward_coins     = 0;
         toy_reward_happiness = 0;
+        toy_coins_before     = coins;
+        toy_coins_after      = coins;
         game_state = "toy_play";
         break;
 
@@ -312,25 +421,43 @@ if (game_state == "toy_play" && _state_before == "toy_play")
         if (!toy_rewards_applied)
         {
             toy_rewards_applied = true;
+
+            // The capped payout is calculated once, here. The same value is
+            // added to the balance, shown on the results screen and used in
+            // Mochi's reaction. Practice and zero-catch rounds pay nothing;
+            // abandoned rounds never reach this point.
+            var _payout_coins = 0;
             if (!toy_is_practice && toy_score > 0)
             {
-                toy_reward_coins = min(toy_score * toy_coins_per_toy, toy_coin_cap);
+                _payout_coins = min(toy_score * toy_coins_per_toy, toy_coin_cap);
+            }
+            toy_reward_coins      = _payout_coins;
+            toy_coins_before      = coins;
+            coins                 = toy_coins_before + _payout_coins;
+            toy_coins_after       = coins;
+
+            if (_payout_coins > 0)
+            {
                 var _happiness_before = happiness;
                 happiness = clamp(happiness + min(toy_score * toy_happiness_per_toy, toy_happiness_cap), stat_min, stat_max);
-                toy_reward_happiness = happiness - _happiness_before;
-                coins += toy_reward_coins;
+                toy_reward_happiness = happiness - _happiness_before;   // actual increase
                 toy_cooldown_timer = toy_cooldown_seconds;
                 _save_now = true;
             }
+
+            show_debug_message("Toy Catch payout: caught " + string(toy_score)
+                + ", practice " + string(toy_is_practice)
+                + ", coins " + string(toy_coins_before) + " -> " + string(toy_coins_after)
+                + " (+" + string(_payout_coins) + ")");
         }
     }
 }
 
 // ---------------------------------------------------------------------------
 // Gentle stat decline, only while the care screen is open
-// (paused on the menus and during Toy Catch)
+// (paused on the menus, during Toy Catch and while Test Stats is open)
 // ---------------------------------------------------------------------------
-if (game_state == "care")
+if (game_state == "care" && !debug_panel_open)
 {
     var _happiness_rate = happiness_decay;
     if (fullness <= 0)

@@ -363,7 +363,7 @@ switch (game_state)
                 "A university capstone project\n\n" +
                 "Design & Programming: [Your Name]\n\n" +
                 "Art: simple shapes drawn with GameMaker's built-in functions\n" +
-                "Font: GameMaker default font\n\n" +
+                "Fonts: Comic Sans MS (headings), GameMaker default font (text)\n\n" +
                 "Made with GameMaker LTS 2026";
             draw_set_valign(fa_top);
             draw_text_ext_transformed(640, 180, _credits, 20, 700 / 1.3, 1.3, 1.3, 0);
@@ -382,7 +382,7 @@ switch (game_state)
         // Name, stage and coins
         draw_set_halign(fa_left);
         draw_set_valign(fa_top);
-        draw_heading(890, 48, pet_name, 2.5);
+        draw_heading(890, 40, pet_name, 2.5);
         draw_text_transformed(890, 98, "Stage: " + pet_stage, 1.3, 1.3, 0);
         draw_set_color(_c_coin);
         draw_circle(900, 136, 9, false);
@@ -582,7 +582,19 @@ switch (game_state)
         draw_set_halign(fa_center);
         draw_set_valign(fa_middle);
         draw_heading(630, 105, toy_is_practice ? "Practice Complete!" : "Time's Up!", 3);
-        draw_heading(630, 175, "Toys caught: " + string(toy_score), 2);
+        // Score line: same playful font and 75% size as the reward line, so
+        // the headline above stays the largest text (reward and practice
+        // results share this line)
+        if (font_exists(heading_font))
+        {
+            draw_set_font(heading_font);
+            draw_text_transformed(630, 172, "Toys caught: " + string(toy_score), 0.75, 0.75, 0);
+            draw_set_font(-1);
+        }
+        else
+        {
+            draw_text_transformed(630, 172, "Toys caught: " + string(toy_score), 1.5, 1.5, 0);
+        }
 
         draw_set_color(toy_is_practice ? _c_practice_bg : _c_reward_bg);
         draw_roundrect_ext(340, 220, 920, 450, 18, 18, false);
@@ -609,16 +621,65 @@ switch (game_state)
         else if (toy_reward_coins > 0)
         {
             draw_heading(630, 265, "Reward", 2);
-            draw_heading(630, 315, "+" + string(toy_reward_coins) + " coins     +" + string(round(toy_reward_happiness)) + " Happiness", 2);
-            var _reward_note = "";
+
+            // Reward line: a coin icon and a heart icon, each with its
+            // amount, in the heading font at 75% so it sits below "Reward"
+            var _reward_scale = 0.75;
+            if (font_exists(heading_font))
+            {
+                draw_set_font(heading_font);
+            }
+            else
+            {
+                _reward_scale = 1.5;    // fallback: scaled default font
+            }
+            var _coin_text  = "+" + string(toy_reward_coins) + " coins";
+            var _happy_text = "+" + string(round(toy_reward_happiness)) + " Happiness";
+            var _icon_r     = 11;
+            var _icon_gap   = 8;
+            var _group_gap  = 36;
+            var _coin_w     = string_width(_coin_text) * _reward_scale;
+            var _happy_w    = string_width(_happy_text) * _reward_scale;
+            var _line_w     = (_icon_r * 2 + _icon_gap + _coin_w) + _group_gap + (_icon_r * 2 + _icon_gap + _happy_w);
+            var _line_x     = 630 - _line_w / 2;
+            var _line_y     = 316;
+
+            // Coin
+            draw_set_color(_c_coin);
+            draw_circle(_line_x + _icon_r, _line_y, _icon_r, false);
+            draw_set_color(_c_ink);
+            draw_circle(_line_x + _icon_r, _line_y, _icon_r, true);
+            draw_set_halign(fa_left);
+            draw_set_valign(fa_middle);
+            draw_text_transformed(_line_x + _icon_r * 2 + _icon_gap, _line_y, _coin_text, _reward_scale, _reward_scale, 0);
+
+            // Heart
+            var _heart_x = _line_x + _icon_r * 2 + _icon_gap + _coin_w + _group_gap + _icon_r;
+            var _hh = _icon_r * 0.55;
+            draw_set_color(_c_heart);
+            draw_circle(_heart_x - _hh, _line_y - _hh * 0.6, _hh, false);
+            draw_circle(_heart_x + _hh, _line_y - _hh * 0.6, _hh, false);
+            draw_triangle(_heart_x - 2 * _hh, _line_y - _hh * 0.3, _heart_x + 2 * _hh, _line_y - _hh * 0.3,
+                          _heart_x, _line_y + 1.8 * _hh, false);
+            draw_set_color(_c_ink);
+            draw_text_transformed(_heart_x + _icon_r + _icon_gap, _line_y, _happy_text, _reward_scale, _reward_scale, 0);
+            draw_set_font(-1);
+
+            // Balance change, cap and cooldown in body text
+            var _reward_note = "Coins: " + string(toy_coins_before) + " -> " + string(toy_coins_after);
+            if (toy_score * toy_coins_per_toy > toy_coin_cap)
+            {
+                _reward_note += " (max " + string(toy_coin_cap) + " per round)";
+            }
+            _reward_note += "\n";
             if (round(toy_reward_happiness) < min(toy_score * toy_happiness_per_toy, toy_happiness_cap))
             {
                 _reward_note += pet_name + "'s Happiness is full!\n";
             }
-            _reward_note += "Toy Catch now cools down for " + string(toy_cooldown_seconds) + "s.\n" +
-                            "Play is practice only (no rewards) until then.";
+            _reward_note += "Play is practice only for the next " + string(toy_cooldown_seconds) + "s.";
+            draw_set_halign(fa_center);
             draw_set_valign(fa_top);
-            draw_text_ext_transformed(630, 355, _reward_note, 22, 540 / 1.2, 1.2, 1.2, 0);
+            draw_text_ext_transformed(630, 350, _reward_note, 22, 540 / 1.2, 1.2, 1.2, 0);
         }
         else
         {
@@ -679,6 +740,79 @@ for (var _i = 0; _i < array_length(_buttons); _i++)
 
     draw_set_color(_enabled ? _c_ink : _c_disabled_text);
     draw_text_transformed((_b.x1 + _b.x2) / 2, (_b.y1 + _b.y2) / 2 - _lift, _b.label, 1.5, 1.5, 0);
+}
+
+// ---------------------------------------------------------------------------
+// Test Stats panel (debug runs only), drawn over everything
+// ---------------------------------------------------------------------------
+if (debug_mode && debug_panel_open)
+{
+    // Dim the screen behind the modal
+    draw_set_alpha(0.45);
+    draw_set_color(c_black);
+    draw_rectangle(0, 0, gui_width, gui_height, false);
+    draw_set_alpha(1);
+
+    var _dp = debug_panel;
+    draw_set_color(_c_panel);
+    draw_roundrect_ext(_dp.x1, _dp.y1, _dp.x2, _dp.y2, 24, 24, false);
+    draw_set_color(_c_ink);
+    draw_roundrect_ext(_dp.x1, _dp.y1, _dp.x2, _dp.y2, 24, 24, true);
+
+    draw_set_halign(fa_center);
+    draw_set_valign(fa_middle);
+    draw_heading((_dp.x1 + _dp.x2) / 2, _dp.y1 + 38, "Test Stats", 2.5);
+
+    var _dbg_colors = [_c_fullness, _c_happiness, _c_energy];
+    for (var _row = 0; _row < 3; _row++)
+    {
+        var _dbg_value   = debug_values[_row];
+        var _dbg_label_y = debug_label_y[_row];
+        var _dbg_track_y = _dbg_label_y + 40;
+
+        // Name and live value
+        draw_set_color(_c_ink);
+        draw_set_valign(fa_top);
+        draw_set_halign(fa_left);
+        draw_text_transformed(420, _dbg_label_y, debug_stat_names[_row], 1.3, 1.3, 0);
+        draw_set_halign(fa_right);
+        draw_text_transformed(860, _dbg_label_y, string(_dbg_value) + " / 100", 1.3, 1.3, 0);
+
+        // Slider track, fill and knob
+        draw_set_color(_c_bar_back);
+        draw_rectangle(debug_track_x1, _dbg_track_y - 6, debug_track_x2, _dbg_track_y + 6, false);
+        var _knob_x = debug_track_x1 + (debug_track_x2 - debug_track_x1) * (_dbg_value / 100);
+        if (_dbg_value > 0)
+        {
+            draw_set_color(_dbg_colors[_row]);
+            draw_rectangle(debug_track_x1, _dbg_track_y - 6, _knob_x, _dbg_track_y + 6, false);
+        }
+        draw_set_color(_c_ink);
+        draw_rectangle(debug_track_x1, _dbg_track_y - 6, debug_track_x2, _dbg_track_y + 6, true);
+        draw_set_color((debug_drag_row == _row) ? _c_button_hi : _c_button);
+        draw_circle(_knob_x, _dbg_track_y, 12, false);
+        draw_set_color(_c_ink);
+        draw_circle(_knob_x, _dbg_track_y, 12, true);
+    }
+
+    // -, +, Apply and Cancel buttons
+    draw_set_halign(fa_center);
+    draw_set_valign(fa_middle);
+    for (var _d = 0; _d < array_length(debug_buttons); _d++)
+    {
+        var _db = debug_buttons[_d];
+        var _db_hover = (_d == debug_hover_index);
+        draw_set_color(_db_hover ? _c_button_hi : _c_button);
+        draw_roundrect_ext(_db.x1, _db.y1, _db.x2, _db.y2, 12, 12, false);
+        draw_set_color(_db_hover ? _c_accent : _c_ink);
+        draw_roundrect_ext(_db.x1, _db.y1, _db.x2, _db.y2, 12, 12, true);
+        if (_db_hover)
+        {
+            draw_roundrect_ext(_db.x1 + 1, _db.y1 + 1, _db.x2 - 1, _db.y2 - 1, 11, 11, true);
+        }
+        draw_set_color(_c_ink);
+        draw_text_transformed((_db.x1 + _db.x2) / 2, (_db.y1 + _db.y2) / 2, _db.label, 1.5, 1.5, 0);
+    }
 }
 
 // Reset draw state for anything drawn after this event
