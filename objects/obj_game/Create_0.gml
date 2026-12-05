@@ -67,7 +67,10 @@ fullness  = start_stat;
 happiness = start_stat;
 energy    = start_stat;
 
-// Care action values
+// Care action values. Paid food is Chicken Bites; the free meal offered when
+// coins run short is Plain Kibble.
+food_paid_name   = "Chicken Bites";
+food_free_name   = "Plain Kibble";
 feed_cost        = 2;
 feed_amount      = 20;
 free_meal_amount = 10;      // offered instead of Feed when coins < feed_cost
@@ -76,10 +79,21 @@ free_meal_cooldown_timer   = 0;     // seconds left; counts down on every screen
 pet_amount       = 10;
 rest_amount      = 20;
 
+// Short wait after Chicken Bites, Pet or Rest. Each action has its own timer,
+// started only when the action actually raised its stat. Not saved: these
+// short timers start at 0 on every launch.
+care_cooldown_seconds = 4;
+feed_cooldown_timer   = 0;
+pet_cooldown_timer    = 0;
+rest_cooldown_timer   = 0;
+
 // Gentle decline while the care screen is open, in points per second
 fullness_decay  = 0.25;
 happiness_decay = 0.20;
 energy_decay    = 0.15;
+
+// Below this a need counts as low: Mochi's face and idle message show it
+low_need_threshold = 30;
 
 // At 0 Fullness Mochi is starving and Happiness drops this many times faster
 is_starving = false;
@@ -113,7 +127,10 @@ set_reaction = function(_text, _mood, _hop)
 // ---------------------------------------------------------------------------
 // Pet animation
 // ---------------------------------------------------------------------------
-pet_mood     = "happy";     // "happy", "okay", "sad", "sleepy" or "hungry"
+// Idle moods:     "happy", "okay", "hungry" (low Fullness), "starving"
+//                 (0 Fullness), "tired" (low Energy), "lonely" (low Happiness)
+// Action moods:   "eating" (food), "loved" (Pet), "resting" (Rest)
+pet_mood     = "happy";
 anim_time    = 0;           // seconds, drives idle breathing and blinking
 hop_timer    = 0;           // seconds left in the current hop
 hop_duration = 0.4;
@@ -127,6 +144,7 @@ pet_rx       = 90 * 1.1;         // body ellipse radii
 pet_ry       = 74 * 1.1;
 pet_cy       = 450;              // body ellipse centre
 pet_show_rug = true;
+pet_lean     = 0;                // sideways face offset while being petted
 
 update_pet_layout = function()
 {
@@ -164,8 +182,26 @@ update_pet_layout = function()
     {
         _hop = sin((1 - hop_timer / hop_duration) * pi) * 24 * pet_scale;
     }
-    pet_rx = 90 * pet_scale - _breathe * 0.5;
-    pet_ry = 74 * pet_scale + _breathe;
+    // Care reactions on the care screen only: Rest settles Mochi a little
+    // lower and wider, Pet leans the face toward the hand. Both ease in and
+    // out over the reaction, and the feet stay on the ground line.
+    var _settle = 0;
+    pet_lean = 0;
+    if (game_state == "care" && reaction_timer > 0)
+    {
+        var _t = clamp(1 - reaction_timer / reaction_duration, 0, 1);   // 0 -> 1 over the reaction
+        if (reaction_mood == "resting")
+        {
+            _settle = min(1, _t / 0.15) * min(1, reaction_timer / 0.4);
+        }
+        else if (reaction_mood == "loved")
+        {
+            pet_lean = sin(min(1, _t / 0.25) * pi * 0.5) * min(1, reaction_timer / 0.4) * 10 * pet_scale;
+        }
+    }
+
+    pet_rx = (90 * pet_scale - _breathe * 0.5) * (1 + 0.05 * _settle);
+    pet_ry = (74 * pet_scale + _breathe) * (1 - 0.08 * _settle);
     pet_cy = pet_ground - pet_ry - _hop;
 };
 
@@ -257,9 +293,9 @@ screen_buttons = {
     credits: [
         { label: "Back", action: "back", x1: 540, y1: 580, x2: 740, y2: 634 }
     ],
-    // Feed (index 0) and Play (index 3) labels are updated in Step
+    // Feed (0), Pet (1), Rest (2) and Play (3) labels are updated in Step
     care: [
-        { label: "Feed (" + string(feed_cost) + " coins)", action: "feed", x1: 890, y1: 370, x2: 1220, y2: 418 },
+        { label: food_paid_name + " (" + string(feed_cost) + " coins)", action: "feed", x1: 890, y1: 370, x2: 1220, y2: 418 },
         { label: "Pet",  action: "pet",  x1: 890, y1: 428, x2: 1220, y2: 476 },
         { label: "Rest", action: "rest", x1: 890, y1: 486, x2: 1220, y2: 534 },
         { label: "Play", action: "play", x1: 890, y1: 544, x2: 1220, y2: 592 },
@@ -512,6 +548,9 @@ new_game_state = function()
     energy    = start_stat;
     toy_cooldown_timer       = 0;
     free_meal_cooldown_timer = 0;
+    feed_cooldown_timer      = 0;
+    pet_cooldown_timer       = 0;
+    rest_cooldown_timer      = 0;
     growth_seconds              = 0;
     growth_blocked_need         = "";
     adult_celebration_dismissed = false;

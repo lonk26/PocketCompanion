@@ -13,6 +13,10 @@ reaction_timer = max(0, reaction_timer - _dt);
 // is open. They are saved as "seconds left", so they pause while it is closed.
 toy_cooldown_timer       = max(0, toy_cooldown_timer - _dt);
 free_meal_cooldown_timer = max(0, free_meal_cooldown_timer - _dt);
+// Short care cooldowns (not saved)
+feed_cooldown_timer = max(0, feed_cooldown_timer - _dt);
+pet_cooldown_timer  = max(0, pet_cooldown_timer  - _dt);
+rest_cooldown_timer = max(0, rest_cooldown_timer - _dt);
 
 // ---------------------------------------------------------------------------
 // Button labels and availability that depend on the current state
@@ -23,20 +27,32 @@ var _care_buttons = screen_buttons.care;
 var _feed_button = _care_buttons[0];
 if (coins >= feed_cost)
 {
-    // Paid feeding is always available when it can be afforded
-    _feed_button.label   = "Feed (" + string(feed_cost) + " coins)";
-    _feed_button.enabled = true;
+    // Chicken Bites whenever they can be afforded, after a short wait
+    if (feed_cooldown_timer > 0)
+    {
+        _feed_button.label   = food_paid_name + " (" + string(ceil(feed_cooldown_timer)) + "s)";
+        _feed_button.enabled = false;
+    }
+    else
+    {
+        _feed_button.label   = food_paid_name + " (" + string(feed_cost) + " coins)";
+        _feed_button.enabled = true;
+    }
 }
 else if (free_meal_cooldown_timer > 0)
 {
-    _feed_button.label   = "Free Meal in " + string(ceil(free_meal_cooldown_timer)) + "s";
+    _feed_button.label   = food_free_name + " in " + string(ceil(free_meal_cooldown_timer)) + "s";
     _feed_button.enabled = false;
 }
 else
 {
-    _feed_button.label   = "Free Basic Meal (+" + string(free_meal_amount) + ")";
+    _feed_button.label   = food_free_name + " (+" + string(free_meal_amount) + ")";
     _feed_button.enabled = true;
 }
+_care_buttons[1].label   = (pet_cooldown_timer > 0) ? "Pet (" + string(ceil(pet_cooldown_timer)) + "s)" : "Pet";
+_care_buttons[1].enabled = (pet_cooldown_timer <= 0);
+_care_buttons[2].label   = (rest_cooldown_timer > 0) ? "Rest (" + string(ceil(rest_cooldown_timer)) + "s)" : "Rest";
+_care_buttons[2].enabled = (rest_cooldown_timer <= 0);
 if (toy_cooldown_timer > 0)
 {
     _care_buttons[3].label = "Play (practice, " + string(ceil(toy_cooldown_timer)) + "s)";
@@ -300,31 +316,63 @@ switch (_action)
         }
         else if (coins >= feed_cost)
         {
-            coins   -= feed_cost;
-            fullness = clamp(fullness + feed_amount, stat_min, stat_max);
-            set_reaction("Nom nom! " + pet_name + " munches the snack happily.", "happy", true);
-            _save_now = true;
+            // Chicken Bites; the button is disabled during the wait, and the
+            // check is repeated here so a repeat click can never get through
+            if (feed_cooldown_timer <= 0)
+            {
+                coins   -= feed_cost;
+                fullness = clamp(fullness + feed_amount, stat_min, stat_max);
+                feed_cooldown_timer = care_cooldown_seconds;
+                set_reaction("Nom nom! " + pet_name + " munches the " + food_paid_name + ".", "eating", true);
+                _save_now = true;
+            }
         }
         else if (free_meal_cooldown_timer <= 0)
         {
-            // Free basic meal, then a wait before the next one
+            // Plain Kibble, then its own longer wait before the next one
             fullness = clamp(fullness + free_meal_amount, stat_min, stat_max);
             free_meal_cooldown_timer = free_meal_cooldown_seconds;
-            set_reaction(pet_name + " enjoys a free basic meal. (+" + string(free_meal_amount) + " Fullness)", "happy", true);
+            set_reaction(pet_name + " crunches some " + food_free_name + ". (+" + string(free_meal_amount) + " Fullness)", "eating", true);
             _save_now = true;
         }
         break;
 
     case "pet":
-        happiness = clamp(happiness + pet_amount, stat_min, stat_max);
-        set_reaction(pet_name + " leans into your hand and purrs.", "happy", true);
-        _save_now = true;
+        if (pet_cooldown_timer > 0)
+        {
+            break;
+        }
+        if (happiness >= stat_max)
+        {
+            // Nothing to gain, so no wait starts
+            set_reaction(pet_name + " is already as happy as can be!", "okay", false);
+        }
+        else
+        {
+            happiness = clamp(happiness + pet_amount, stat_min, stat_max);
+            pet_cooldown_timer = care_cooldown_seconds;
+            set_reaction(pet_name + " leans into your hand and purrs.", "loved", false);
+            _save_now = true;
+        }
         break;
 
     case "rest":
-        energy = clamp(energy + rest_amount, stat_min, stat_max);
-        set_reaction(pet_name + " curls up for a cozy nap. Zzz...", "sleepy", false);
-        _save_now = true;
+        if (rest_cooldown_timer > 0)
+        {
+            break;
+        }
+        if (energy >= stat_max)
+        {
+            // Nothing to gain, so no wait starts
+            set_reaction(pet_name + " is full of energy and doesn't want a nap.", "okay", false);
+        }
+        else
+        {
+            energy = clamp(energy + rest_amount, stat_min, stat_max);
+            rest_cooldown_timer = care_cooldown_seconds;
+            set_reaction(pet_name + " settles down for a cozy nap. Zzz...", "resting", false);
+            _save_now = true;
+        }
         break;
 
     case "play":
@@ -612,28 +660,34 @@ if (_save_now)
 // ---------------------------------------------------------------------------
 // Mood and idle message, based on the current stats
 // ---------------------------------------------------------------------------
-var _lowest  = min(fullness, happiness, energy);
 var _average = (fullness + happiness + energy) / 3;
 
+// Priority: starving always shows (even over a care reaction), then a short
+// care reaction, then the first low need in the same order as the idle
+// message below: Fullness, then Energy, then Happiness.
 if (game_state == "toy_ready" || game_state == "toy_play" || game_state == "toy_results" || celebration_open)
 {
     pet_mood = "happy";
 }
 else if (is_starving)
 {
-    pet_mood = "hungry";
+    pet_mood = "starving";
 }
 else if (reaction_timer > 0)
 {
     pet_mood = reaction_mood;
 }
-else if (energy < 25)
+else if (fullness < low_need_threshold)
 {
-    pet_mood = "sleepy";
+    pet_mood = "hungry";
 }
-else if (_lowest < 30)
+else if (energy < low_need_threshold)
 {
-    pet_mood = "sad";
+    pet_mood = "tired";
+}
+else if (happiness < low_need_threshold)
+{
+    pet_mood = "lonely";
 }
 else if (_average >= 60)
 {
@@ -648,15 +702,15 @@ if (is_starving)
 {
     idle_text = pet_name + " is starving! Feed " + pet_name + " right away.";
 }
-else if (fullness < 30)
+else if (fullness < low_need_threshold)
 {
     idle_text = pet_name + "'s tummy is rumbling... a snack would help.";
 }
-else if (energy < 30)
+else if (energy < low_need_threshold)
 {
     idle_text = pet_name + " keeps yawning. Time for a rest?";
 }
-else if (happiness < 30)
+else if (happiness < low_need_threshold)
 {
     idle_text = pet_name + " looks a little lonely.";
 }

@@ -26,10 +26,13 @@ var _c_leaf       = make_color_rgb(110, 170, 100);
 var _c_leaf_dark  = make_color_rgb(84, 140, 80);
 var _c_rug        = make_color_rgb(150, 190, 180);
 var _c_rug_inner  = make_color_rgb(190, 220, 210);
-var _c_pet        = make_color_rgb(255, 214, 170);
-var _c_pet_dark   = make_color_rgb(236, 180, 136);
-var _c_pet_belly  = make_color_rgb(255, 236, 210);
+// Mochi: dusty lavender fur so it stands out from the beige wall and wood
+var _c_pet        = make_color_rgb(167, 138, 196);   // #A78AC4 main fur
+var _c_pet_dark   = make_color_rgb(142, 111, 174);   // #8E6FAE paws
+var _c_pet_belly  = make_color_rgb(255, 240, 220);   // #FFF0DC belly
 var _c_pet_ear    = make_color_rgb(250, 170, 160);
+var _c_bow        = make_color_rgb(196, 48, 92);     // Juvenile bow, deeper than the fur
+var _c_scarf      = make_color_rgb(40, 122, 140);    // Adult scarf, teal on lavender
 var _c_blush      = make_color_rgb(255, 140, 150);
 var _c_heart      = make_color_rgb(240, 90, 110);
 var _c_panel      = make_color_rgb(255, 248, 238);
@@ -42,6 +45,7 @@ var _c_fullness   = make_color_rgb(240, 160, 70);
 var _c_happiness  = make_color_rgb(240, 120, 150);
 var _c_energy     = make_color_rgb(100, 170, 220);
 var _c_coin       = make_color_rgb(250, 200, 60);
+var _c_crumb      = make_color_rgb(190, 130, 70);   // Chicken Bites crumbs
 var _c_reward_bg   = make_color_rgb(222, 240, 212);  // Toy Catch reward round
 var _c_practice_bg = make_color_rgb(218, 236, 250);  // Toy Catch practice round
 
@@ -192,11 +196,11 @@ if (game_state != "instructions" && game_state != "credits")
     draw_ellipse(_px - 58 * _s, _cy + _ry - 14 * _s, _px - 22 * _s, _cy + _ry + 4 * _s, false);
     draw_ellipse(_px + 22 * _s, _cy + _ry - 14 * _s, _px + 58 * _s, _cy + _ry + 4 * _s, false);
 
-    // Cheeks
-    draw_set_alpha(0.5);
+    // Cheeks (more opaque than before so they stay rosy on lavender fur)
+    draw_set_alpha(0.75);
     draw_set_color(_c_blush);
-    draw_ellipse(_px - 66 * _s, _cy + 2 * _s, _px - 44 * _s, _cy + 14 * _s, false);
-    draw_ellipse(_px + 44 * _s, _cy + 2 * _s, _px + 66 * _s, _cy + 14 * _s, false);
+    draw_ellipse(_px + pet_lean - 66 * _s, _cy + 2 * _s, _px + pet_lean - 44 * _s, _cy + 14 * _s, false);
+    draw_ellipse(_px + pet_lean + 44 * _s, _cy + 2 * _s, _px + pet_lean + 66 * _s, _cy + 14 * _s, false);
     draw_set_alpha(1);
 
     // Stage accessory: Juvenile wears a bow, Adult wears a scarf with a tag
@@ -205,7 +209,7 @@ if (game_state != "instructions" && game_state != "credits")
     {
         var _bow_x = _px;
         var _bow_y = _cy - _ry + 8 * _s;
-        draw_set_color(_c_heart);
+        draw_set_color(_c_bow);
         draw_triangle(_bow_x, _bow_y, _bow_x - 17 * _s, _bow_y - 10 * _s, _bow_x - 17 * _s, _bow_y + 10 * _s, false);
         draw_triangle(_bow_x, _bow_y, _bow_x + 17 * _s, _bow_y - 10 * _s, _bow_x + 17 * _s, _bow_y + 10 * _s, false);
         draw_set_color(_c_happiness);
@@ -218,7 +222,7 @@ if (game_state != "instructions" && game_state != "credits")
         var _bot_y = _cy + 0.54 * _ry;
         var _top_w = _rx * 0.925;
         var _bot_w = _rx * 0.842;
-        draw_set_color(_c_energy);
+        draw_set_color(_c_scarf);
         draw_triangle(_px - _top_w, _top_y, _px + _top_w, _top_y, _px + _bot_w, _bot_y, false);
         draw_triangle(_px - _top_w, _top_y, _px + _bot_w, _bot_y, _px - _bot_w, _bot_y, false);
         draw_triangle(_px + 0.5 * _rx, _bot_y, _px + 0.75 * _rx, _bot_y, _px + 0.62 * _rx, _bot_y + 16 * _s, false);
@@ -228,43 +232,101 @@ if (game_state != "instructions" && game_state != "credits")
         draw_circle(_px, (_top_y + _bot_y) / 2 + 3 * _s, 6 * _s, true);
     }
 
-    // Eyes: closed when sleepy or blinking, round otherwise
+    // Face. Everything is relative to the body and scale, so it works at every
+    // stage. _fx shifts the face sideways while Mochi leans into a pet.
+    var _fx    = _px + pet_lean;
     var _eye_y = _cy - 12 * _s;
     var _blink = (anim_time mod 4) < 0.12;
+    var _worried = (pet_mood == "hungry" || pet_mood == "starving");
     draw_set_color(_c_ink);
-    if (pet_mood == "hungry")
+
+    // Brows: worried, slanting up toward the middle, for low Fullness
+    if (_worried)
     {
-        // Worried brows slanting up toward the middle
-        draw_line_width(_px - 46 * _s, _eye_y - 14 * _s, _px - 22 * _s, _eye_y - 22 * _s, 3 * _s);
-        draw_line_width(_px + 22 * _s, _eye_y - 22 * _s, _px + 46 * _s, _eye_y - 14 * _s, 3 * _s);
+        draw_line_width(_fx - 46 * _s, _eye_y - 14 * _s, _fx - 22 * _s, _eye_y - 22 * _s, 3 * _s);
+        draw_line_width(_fx + 22 * _s, _eye_y - 22 * _s, _fx + 46 * _s, _eye_y - 14 * _s, 3 * _s);
     }
-    if (pet_mood == "sleepy" || (_blink && pet_mood != "hungry"))
+
+    // Eyes
+    if (pet_mood == "resting")
     {
-        draw_line_width(_px - 42 * _s, _eye_y, _px - 22 * _s, _eye_y, 3 * _s);
-        draw_line_width(_px + 22 * _s, _eye_y, _px + 42 * _s, _eye_y, 3 * _s);
+        // Peacefully closed: two downward curves
+        for (var _rs = -1; _rs <= 1; _rs += 2)
+        {
+            var _rex = _fx + 32 * _rs * _s;
+            draw_line_width(_rex - 10 * _s, _eye_y - 2 * _s, _rex - 4 * _s, _eye_y + 3 * _s, 3 * _s);
+            draw_line_width(_rex - 4 * _s, _eye_y + 3 * _s, _rex + 4 * _s, _eye_y + 3 * _s, 3 * _s);
+            draw_line_width(_rex + 4 * _s, _eye_y + 3 * _s, _rex + 10 * _s, _eye_y - 2 * _s, 3 * _s);
+        }
+    }
+    else if (pet_mood == "loved")
+    {
+        // Happy squint: two upside-down "v" shapes
+        for (var _ls = -1; _ls <= 1; _ls += 2)
+        {
+            var _lex = _fx + 32 * _ls * _s;
+            draw_line_width(_lex - 10 * _s, _eye_y + 4 * _s, _lex, _eye_y - 5 * _s, 3 * _s);
+            draw_line_width(_lex, _eye_y - 5 * _s, _lex + 10 * _s, _eye_y + 4 * _s, 3 * _s);
+        }
+    }
+    else if (pet_mood == "tired")
+    {
+        // Droopy, half-closed eyes with a slow blink every 3 seconds: the
+        // lids sink shut and lift again over 0.8 s, so Mochi is still awake
+        var _phase = anim_time mod 3;
+        var _lid = 0.5;
+        if (_phase < 0.8)
+        {
+            _lid = 0.5 + 0.5 * sin(_phase / 0.8 * pi);
+        }
+        if (_lid > 0.92)
+        {
+            draw_line_width(_fx - 42 * _s, _eye_y + 2 * _s, _fx - 22 * _s, _eye_y + 2 * _s, 3 * _s);
+            draw_line_width(_fx + 22 * _s, _eye_y + 2 * _s, _fx + 42 * _s, _eye_y + 2 * _s, 3 * _s);
+        }
+        else
+        {
+            var _lid_y = _eye_y - 10 * _s + 20 * _s * _lid;
+            for (var _ts = -1; _ts <= 1; _ts += 2)
+            {
+                var _tex = _fx + 32 * _ts * _s;
+                draw_set_color(_c_ink);
+                draw_circle(_tex, _eye_y, 9 * _s, false);
+                draw_set_color(c_white);
+                draw_circle(_tex + 2 * _s, _eye_y + 3 * _s, 2 * _s, false);
+                // Heavy upper lid in body colour, with an ink edge
+                draw_set_color(_c_pet);
+                draw_rectangle(_tex - 11 * _s, _eye_y - 11 * _s, _tex + 11 * _s, _lid_y, false);
+                draw_set_color(_c_ink);
+                draw_line_width(_tex - 11 * _s, _lid_y, _tex + 11 * _s, _lid_y, 3 * _s);
+            }
+        }
+    }
+    else if (_blink && !_worried)
+    {
+        draw_line_width(_fx - 42 * _s, _eye_y, _fx - 22 * _s, _eye_y, 3 * _s);
+        draw_line_width(_fx + 22 * _s, _eye_y, _fx + 42 * _s, _eye_y, 3 * _s);
     }
     else
     {
-        draw_circle(_px - 32 * _s, _eye_y, 9 * _s, false);
-        draw_circle(_px + 32 * _s, _eye_y, 9 * _s, false);
+        // Round eyes; lonely eyes look down toward the floor
+        var _look = (pet_mood == "lonely") ? 4 * _s : 0;
+        draw_circle(_fx - 32 * _s, _eye_y + _look, 9 * _s, false);
+        draw_circle(_fx + 32 * _s, _eye_y + _look, 9 * _s, false);
         draw_set_color(c_white);
-        draw_circle(_px - 29 * _s, _eye_y - 3 * _s, 3 * _s, false);
-        draw_circle(_px + 35 * _s, _eye_y - 3 * _s, 3 * _s, false);
+        draw_circle(_fx - 29 * _s, _eye_y - 3 * _s + _look, 3 * _s, false);
+        draw_circle(_fx + 35 * _s, _eye_y - 3 * _s + _look, 3 * _s, false);
     }
 
-    // Mouth: an arc whose shape depends on the mood
+    // Mouth
     draw_set_color(_c_ink);
-    if (pet_mood == "sleepy")
-    {
-        draw_ellipse(_px - 5 * _s, _cy + 12 * _s, _px + 5 * _s, _cy + 20 * _s, false);
-    }
-    else if (pet_mood == "hungry")
+    if (pet_mood == "starving")
     {
         // Open, wobbly mouth with a drop of drool
         var _wobble = sin(anim_time * 6) * 1.5 * _s;
-        draw_ellipse(_px - 10 * _s, _cy + 8 * _s + _wobble, _px + 10 * _s, _cy + 26 * _s, false);
+        draw_ellipse(_fx - 10 * _s, _cy + 8 * _s + _wobble, _fx + 10 * _s, _cy + 26 * _s, false);
         draw_set_color(_c_energy);
-        draw_circle(_px + 8 * _s, _cy + 30 * _s, 3 * _s, false);
+        draw_circle(_fx + 8 * _s, _cy + 30 * _s, 3 * _s, false);
 
         // Tummy rumble beside the body
         draw_set_color(_c_accent);
@@ -274,9 +336,40 @@ if (game_state != "instructions" && game_state != "credits")
         draw_text_transformed(_px + _rx + 6 * _s, _rumble_y, "grumble...", 1.2 * _s, 1.2 * _s, 0);
         draw_set_valign(fa_top);
     }
+    else if (pet_mood == "hungry")
+    {
+        // Low but not starving: a smaller open mouth, no drool or rumble
+        var _hwobble = sin(anim_time * 4) * 1 * _s;
+        draw_ellipse(_fx - 7 * _s, _cy + 10 * _s + _hwobble, _fx + 7 * _s, _cy + 22 * _s, false);
+    }
+    else if (pet_mood == "eating")
+    {
+        // Chewing: the mouth opens and closes quickly, crumbs drop below it
+        var _chew = abs(sin(anim_time * 12));
+        draw_ellipse(_fx - 9 * _s, _cy + 12 * _s - 4 * _chew * _s, _fx + 9 * _s, _cy + 16 * _s + 4 * _chew * _s, false);
+        draw_set_color(_c_crumb);
+        for (var _cr = 0; _cr < 3; _cr++)
+        {
+            var _fall = ((anim_time * 1.6) + _cr / 3) mod 1;
+            draw_set_alpha(1 - _fall);
+            draw_circle(_fx + (_cr - 1) * 10 * _s, _cy + 24 * _s + _fall * 22 * _s, 2.5 * _s, false);
+        }
+        draw_set_alpha(1);
+    }
+    else if (pet_mood == "resting")
+    {
+        // Small relaxed smile
+        draw_line_width(_fx - 6 * _s, _cy + 14 * _s, _fx, _cy + 17 * _s, 3 * _s);
+        draw_line_width(_fx, _cy + 17 * _s, _fx + 6 * _s, _cy + 14 * _s, 3 * _s);
+    }
+    else if (pet_mood == "tired")
+    {
+        // Flat, slightly open mouth
+        draw_line_width(_fx - 8 * _s, _cy + 15 * _s, _fx + 8 * _s, _cy + 15 * _s, 3 * _s);
+    }
     else
     {
-        var _mcx = _px;
+        var _mcx = _fx;
         var _mcy = _cy + 6 * _s;
         var _mr  = 12 * _s;
         var _a0  = 200;     // lower arc = smile
@@ -288,12 +381,16 @@ if (game_state != "instructions" && game_state != "credits")
             _a1 = 315;
             _mcy = _cy + 8 * _s;
         }
-        else if (pet_mood == "sad")
+        else if (pet_mood == "lonely")
         {
-            _mr = 10 * _s;
-            _a0 = 30;       // upper arc = frown
-            _a1 = 150;
-            _mcy = _cy + 26 * _s;
+            _mr = 7 * _s;   // small frown
+            _a0 = 35;       // upper arc = frown
+            _a1 = 145;
+            _mcy = _cy + 22 * _s;
+        }
+        else if (pet_mood == "loved")
+        {
+            _mr = 14 * _s;  // wide smile
         }
         var _steps = 8;
         for (var _k = 0; _k < _steps; _k++)
@@ -305,21 +402,25 @@ if (game_state != "instructions" && game_state != "credits")
         }
     }
 
-    // Floating "z" while sleepy
-    if (pet_mood == "sleepy")
+    // Rest: a short "Zzz" drifting up and fading while Mochi settles down
+    if (pet_mood == "resting")
     {
+        var _zt = clamp(1 - reaction_timer / reaction_duration, 0, 1);
         draw_set_halign(fa_center);
         draw_set_valign(fa_middle);
         draw_set_color(_c_ink);
-        var _zy = _cy - 100 * _s - ((anim_time * 12) mod 20);
-        draw_text_transformed(_px + 80 * _s, _zy, "z", 2 * _s, 2 * _s, 0);
-        draw_text_transformed(_px + 105 * _s, _zy - 25 * _s, "Z", 2.5 * _s, 2.5 * _s, 0);
+        draw_set_alpha(clamp(reaction_timer / 0.6, 0, 1));
+        var _zy = _cy - 90 * _s - _zt * 30 * _s;
+        draw_text_transformed(_px + 75 * _s,  _zy,            "z", 1.6 * _s, 1.6 * _s, 0);
+        draw_text_transformed(_px + 95 * _s,  _zy - 20 * _s,  "z", 2 * _s,   2 * _s,   0);
+        draw_text_transformed(_px + 118 * _s, _zy - 44 * _s,  "Z", 2.5 * _s, 2.5 * _s, 0);
+        draw_set_alpha(1);
         draw_set_halign(fa_left);
         draw_set_valign(fa_top);
     }
 
-    // Rising heart during a happy reaction on the care screen
-    if (game_state == "care" && reaction_timer > 0 && reaction_mood == "happy")
+    // Rising heart during a happy reaction or a pet on the care screen
+    if (game_state == "care" && reaction_timer > 0 && (reaction_mood == "happy" || reaction_mood == "loved"))
     {
         var _hr = 8 * _s;
         var _hx = _px + 95 * _s;
@@ -370,12 +471,12 @@ switch (game_state)
             draw_set_valign(fa_top);
             var _instructions =
                 "Keep " + pet_name + " fed, happy and rested! Progress is saved automatically.\n\n" +
-                "Feed (" + string(feed_cost) + " coins): +" + string(feed_amount) + " Fullness, whenever you can afford it.\n" +
-                "Free basic meal (only with fewer than " + string(feed_cost) + " coins): +" + string(free_meal_amount) +
-                " Fullness, then a " + string(free_meal_cooldown_seconds) + "-second wait before the next one. " +
-                "When Fullness is already 100, feeding costs nothing and starts no wait.\n" +
-                "At 0 Fullness " + pet_name + " is starving and loses Happiness faster. Any meal fixes it.\n" +
-                "Pet: +" + string(pet_amount) + " Happiness.     Rest: +" + string(rest_amount) + " Energy.\n\n" +
+                food_paid_name + " (" + string(feed_cost) + " coins): +" + string(feed_amount) + " Fullness.     " +
+                "Pet: +" + string(pet_amount) + " Happiness.     Rest: +" + string(rest_amount) + " Energy.\n" +
+                "Each of these needs a " + string(care_cooldown_seconds) + "-second break after it helps.\n" +
+                food_free_name + " (free when you have under " + string(feed_cost) + " coins): +" + string(free_meal_amount) +
+                " Fullness, then a " + string(free_meal_cooldown_seconds) + "-second wait. Feeding at 100 Fullness is free.\n" +
+                "At 0 Fullness " + pet_name + " is starving and loses Happiness faster. Any meal fixes it.\n\n" +
                 "Play: Toy Catch! Move with A/D or the arrow keys and catch toys for " + string(toy_round_seconds) +
                 " seconds: +" + string(toy_coins_per_toy) + " coin and +" + string(toy_happiness_per_toy) +
                 " Happiness each (up to " + string(toy_coin_cap) + " coins and " + string(toy_happiness_cap) +
@@ -823,8 +924,10 @@ for (var _i = 0; _i < array_length(_buttons); _i++)
         draw_roundrect_ext(_b.x1 + 2, _b.y1 - _lift + 2, _b.x2 - 2, _b.y2 - _lift - 2, 14, 14, true);
     }
 
+    // Labels are drawn at 1.5x, smaller only if one would not fit the button
     draw_set_color(_enabled ? _c_ink : _c_disabled_text);
-    draw_text_transformed((_b.x1 + _b.x2) / 2, (_b.y1 + _b.y2) / 2 - _lift, _b.label, 1.5, 1.5, 0);
+    var _btn_text_scale = min(1.5, (_b.x2 - _b.x1 - 24) / max(1, string_width(_b.label)));
+    draw_text_transformed((_b.x1 + _b.x2) / 2, (_b.y1 + _b.y2) / 2 - _lift, _b.label, _btn_text_scale, _btn_text_scale, 0);
 }
 
 // ---------------------------------------------------------------------------
