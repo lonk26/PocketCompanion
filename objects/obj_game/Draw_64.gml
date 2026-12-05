@@ -1,1 +1,423 @@
 /// @description Draw Pocket Companion interface
+
+draw_set_font(-1);
+draw_set_alpha(1);
+draw_set_circle_precision(48);
+draw_set_halign(fa_left);
+draw_set_valign(fa_top);
+
+// ---------------------------------------------------------------------------
+// Colours
+// ---------------------------------------------------------------------------
+var _c_ink        = make_color_rgb(74, 52, 46);      // text and outlines
+var _c_wall       = make_color_rgb(246, 228, 204);
+var _c_stripe     = make_color_rgb(239, 216, 188);
+var _c_baseboard  = make_color_rgb(150, 100, 70);
+var _c_floor      = make_color_rgb(196, 144, 102);
+var _c_plank      = make_color_rgb(172, 122, 84);
+var _c_wood       = make_color_rgb(140, 92, 62);
+var _c_sky_top    = make_color_rgb(150, 205, 240);
+var _c_sky_bottom = make_color_rgb(214, 238, 250);
+var _c_curtain    = make_color_rgb(232, 150, 150);
+var _c_pot        = make_color_rgb(200, 110, 80);
+var _c_leaf       = make_color_rgb(110, 170, 100);
+var _c_rug        = make_color_rgb(150, 190, 180);
+var _c_rug_inner  = make_color_rgb(190, 220, 210);
+var _c_pet        = make_color_rgb(255, 214, 170);
+var _c_pet_dark   = make_color_rgb(236, 180, 136);
+var _c_pet_belly  = make_color_rgb(255, 236, 210);
+var _c_pet_ear    = make_color_rgb(250, 170, 160);
+var _c_blush      = make_color_rgb(255, 140, 150);
+var _c_heart      = make_color_rgb(240, 90, 110);
+var _c_panel      = make_color_rgb(255, 248, 238);
+var _c_button     = make_color_rgb(255, 214, 165);
+var _c_button_hi  = make_color_rgb(255, 238, 205);
+var _c_accent     = make_color_rgb(230, 120, 80);
+var _c_bar_back   = make_color_rgb(225, 215, 205);
+var _c_fullness   = make_color_rgb(240, 160, 70);
+var _c_happiness  = make_color_rgb(240, 120, 150);
+var _c_energy     = make_color_rgb(100, 170, 220);
+var _c_coin       = make_color_rgb(250, 200, 60);
+
+// ---------------------------------------------------------------------------
+// Cozy room background (all screens)
+// ---------------------------------------------------------------------------
+var _floor_y = 470;
+
+// Wall with soft stripes
+draw_set_color(_c_wall);
+draw_rectangle(0, 0, gui_width, _floor_y, false);
+draw_set_color(_c_stripe);
+for (var _sx = 0; _sx < gui_width; _sx += 80)
+{
+    draw_rectangle(_sx, 0, _sx + 30, _floor_y, false);
+}
+
+// Wooden floor with planks and a baseboard
+draw_set_color(_c_floor);
+draw_rectangle(0, _floor_y, gui_width, gui_height, false);
+draw_set_color(_c_plank);
+for (var _fy = _floor_y + 50; _fy < gui_height; _fy += 50)
+{
+    draw_line_width(0, _fy, gui_width, _fy, 2);
+}
+draw_set_color(_c_baseboard);
+draw_rectangle(0, _floor_y - 10, gui_width, _floor_y + 4, false);
+
+// Window with a sunny sky and a cloud
+draw_set_color(_c_wood);
+draw_rectangle(96, 66, 344, 304, false);
+draw_rectangle_color(108, 78, 332, 292, _c_sky_top, _c_sky_top, _c_sky_bottom, _c_sky_bottom, false);
+draw_set_color(_c_coin);
+draw_circle(290, 120, 22, false);
+draw_set_color(c_white);
+draw_circle(160, 230, 20, false);
+draw_circle(185, 220, 26, false);
+draw_circle(212, 232, 18, false);
+draw_set_color(_c_wood);
+draw_rectangle(216, 78, 224, 292, false);
+draw_rectangle(108, 181, 332, 189, false);
+draw_rectangle(84, 300, 356, 316, false);
+
+// Curtains and rod
+draw_set_color(_c_curtain);
+draw_rectangle(70, 58, 118, 330, false);
+draw_rectangle(322, 58, 370, 330, false);
+draw_set_color(_c_wood);
+draw_line_width(56, 56, 384, 56, 6);
+
+// Little picture frame with a flower
+draw_set_color(_c_wood);
+draw_rectangle(560, 110, 700, 210, false);
+draw_set_color(_c_panel);
+draw_rectangle(570, 120, 690, 200, false);
+draw_set_color(_c_leaf);
+draw_line_width(630, 160, 630, 194, 4);
+draw_set_color(_c_happiness);
+draw_circle(618, 152, 10, false);
+draw_circle(642, 152, 10, false);
+draw_circle(630, 140, 10, false);
+draw_circle(630, 164, 10, false);
+draw_set_color(_c_coin);
+draw_circle(630, 152, 7, false);
+
+// Potted plant
+draw_set_color(_c_leaf);
+draw_ellipse(722, 360, 762, 430, false);
+draw_ellipse(758, 350, 798, 430, false);
+draw_ellipse(740, 330, 780, 420, false);
+draw_set_color(_c_pot);
+draw_rectangle(735, 412, 787, _floor_y, false);
+draw_rectangle(728, 404, 794, 418, false);
+
+// ---------------------------------------------------------------------------
+// Pet (title and care screens)
+// ---------------------------------------------------------------------------
+if (game_state == "title" || game_state == "care")
+{
+    var _px = 430;
+    var _base_y = 450;      // body centre when resting on the ground
+    var _s = 1.1;           // drawing scale
+    if (game_state == "title")
+    {
+        _px = 1080;
+        _base_y = 540;
+        _s = 0.9;
+    }
+
+    var _ground = _base_y + 74 * _s;
+
+    // Idle breathing (squash and stretch) and a hop after care actions
+    var _breathe = sin(anim_time * 2.5) * 2 * _s;
+    var _hop = 0;
+    if (hop_timer > 0)
+    {
+        _hop = sin((1 - hop_timer / hop_duration) * pi) * 24 * _s;
+    }
+    var _rx = 90 * _s - _breathe * 0.5;
+    var _ry = 74 * _s + _breathe;
+    var _cy = _ground - _ry - _hop;
+
+    // Rug and shadow
+    draw_set_color(_c_rug);
+    draw_ellipse(_px - 170 * _s, _ground - 20 * _s, _px + 170 * _s, _ground + 45 * _s, false);
+    draw_set_color(_c_rug_inner);
+    draw_ellipse(_px - 140 * _s, _ground - 10 * _s, _px + 140 * _s, _ground + 35 * _s, false);
+    draw_set_alpha(0.2);
+    draw_set_color(c_black);
+    draw_ellipse(_px - 75 * _s, _ground - 8 * _s, _px + 75 * _s, _ground + 10 * _s, false);
+    draw_set_alpha(1);
+
+    // Ears (drawn before the body so their bases tuck behind it)
+    draw_set_color(_c_pet);
+    draw_triangle(_px - 78 * _s, _cy - 30 * _s, _px - 28 * _s, _cy - 62 * _s, _px - 72 * _s, _cy - 105 * _s, false);
+    draw_triangle(_px + 78 * _s, _cy - 30 * _s, _px + 28 * _s, _cy - 62 * _s, _px + 72 * _s, _cy - 105 * _s, false);
+    draw_set_color(_c_pet_ear);
+    draw_triangle(_px - 66 * _s, _cy - 42 * _s, _px - 40 * _s, _cy - 60 * _s, _px - 66 * _s, _cy - 88 * _s, false);
+    draw_triangle(_px + 66 * _s, _cy - 42 * _s, _px + 40 * _s, _cy - 60 * _s, _px + 66 * _s, _cy - 88 * _s, false);
+
+    // Body, belly and feet
+    draw_set_color(_c_pet);
+    draw_ellipse(_px - _rx, _cy - _ry, _px + _rx, _cy + _ry, false);
+    draw_set_color(_c_pet_belly);
+    draw_ellipse(_px - 50 * _s, _cy + 8 * _s, _px + 50 * _s, _cy + _ry - 6 * _s, false);
+    draw_set_color(_c_pet_dark);
+    draw_ellipse(_px - 58 * _s, _cy + _ry - 14 * _s, _px - 22 * _s, _cy + _ry + 4 * _s, false);
+    draw_ellipse(_px + 22 * _s, _cy + _ry - 14 * _s, _px + 58 * _s, _cy + _ry + 4 * _s, false);
+
+    // Cheeks
+    draw_set_alpha(0.5);
+    draw_set_color(_c_blush);
+    draw_ellipse(_px - 66 * _s, _cy + 2 * _s, _px - 44 * _s, _cy + 14 * _s, false);
+    draw_ellipse(_px + 44 * _s, _cy + 2 * _s, _px + 66 * _s, _cy + 14 * _s, false);
+    draw_set_alpha(1);
+
+    // Eyes: closed when sleepy or blinking, round otherwise
+    var _eye_y = _cy - 12 * _s;
+    var _blink = (anim_time mod 4) < 0.12;
+    draw_set_color(_c_ink);
+    if (pet_mood == "sleepy" || _blink)
+    {
+        draw_line_width(_px - 42 * _s, _eye_y, _px - 22 * _s, _eye_y, 3 * _s);
+        draw_line_width(_px + 22 * _s, _eye_y, _px + 42 * _s, _eye_y, 3 * _s);
+    }
+    else
+    {
+        draw_circle(_px - 32 * _s, _eye_y, 9 * _s, false);
+        draw_circle(_px + 32 * _s, _eye_y, 9 * _s, false);
+        draw_set_color(c_white);
+        draw_circle(_px - 29 * _s, _eye_y - 3 * _s, 3 * _s, false);
+        draw_circle(_px + 35 * _s, _eye_y - 3 * _s, 3 * _s, false);
+    }
+
+    // Mouth: an arc whose shape depends on the mood
+    draw_set_color(_c_ink);
+    if (pet_mood == "sleepy")
+    {
+        draw_ellipse(_px - 5 * _s, _cy + 12 * _s, _px + 5 * _s, _cy + 20 * _s, false);
+    }
+    else
+    {
+        var _mcx = _px;
+        var _mcy = _cy + 6 * _s;
+        var _mr  = 12 * _s;
+        var _a0  = 200;     // lower arc = smile
+        var _a1  = 340;
+        if (pet_mood == "okay")
+        {
+            _mr = 8 * _s;
+            _a0 = 225;
+            _a1 = 315;
+            _mcy = _cy + 8 * _s;
+        }
+        else if (pet_mood == "sad")
+        {
+            _mr = 10 * _s;
+            _a0 = 30;       // upper arc = frown
+            _a1 = 150;
+            _mcy = _cy + 26 * _s;
+        }
+        var _steps = 8;
+        for (var _k = 0; _k < _steps; _k++)
+        {
+            var _aa = lerp(_a0, _a1, _k / _steps);
+            var _ab = lerp(_a0, _a1, (_k + 1) / _steps);
+            draw_line_width(_mcx + lengthdir_x(_mr, _aa), _mcy + lengthdir_y(_mr, _aa),
+                            _mcx + lengthdir_x(_mr, _ab), _mcy + lengthdir_y(_mr, _ab), 3 * _s);
+        }
+    }
+
+    // Floating "z" while sleepy
+    if (pet_mood == "sleepy")
+    {
+        draw_set_halign(fa_center);
+        draw_set_valign(fa_middle);
+        draw_set_color(_c_ink);
+        var _zy = _cy - 100 * _s - ((anim_time * 12) mod 20);
+        draw_text_transformed(_px + 80 * _s, _zy, "z", 2 * _s, 2 * _s, 0);
+        draw_text_transformed(_px + 105 * _s, _zy - 25 * _s, "Z", 2.5 * _s, 2.5 * _s, 0);
+        draw_set_halign(fa_left);
+        draw_set_valign(fa_top);
+    }
+
+    // Rising heart during a happy reaction on the care screen
+    if (game_state == "care" && reaction_timer > 0 && reaction_mood == "happy")
+    {
+        var _hr = 8 * _s;
+        var _hx = _px + 95 * _s;
+        var _hy = _cy - 70 * _s - (1 - reaction_timer / reaction_duration) * 40;
+        draw_set_alpha(clamp(reaction_timer / reaction_duration * 2, 0, 1));
+        draw_set_color(_c_heart);
+        draw_circle(_hx - _hr, _hy, _hr, false);
+        draw_circle(_hx + _hr, _hy, _hr, false);
+        draw_triangle(_hx - 2 * _hr, _hy + 0.3 * _hr, _hx + 2 * _hr, _hy + 0.3 * _hr, _hx, _hy + 2.4 * _hr, false);
+        draw_set_alpha(1);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Screen-specific panels and text
+// ---------------------------------------------------------------------------
+switch (game_state)
+{
+    case "title":
+        draw_set_alpha(0.94);
+        draw_set_color(_c_panel);
+        draw_roundrect_ext(380, 40, 900, 500, 24, 24, false);
+        draw_set_alpha(1);
+        draw_set_color(_c_ink);
+        draw_roundrect_ext(380, 40, 900, 500, 24, 24, true);
+
+        draw_set_halign(fa_center);
+        draw_set_valign(fa_middle);
+        draw_text_transformed(640, 100, "Pocket Companion", 3, 3, 0);
+        draw_text_transformed(640, 152, "A tiny friend who needs your care", 1.2, 1.2, 0);
+        break;
+
+    case "instructions":
+    case "credits":
+        draw_set_alpha(0.95);
+        draw_set_color(_c_panel);
+        draw_roundrect_ext(240, 60, 1040, 660, 24, 24, false);
+        draw_set_alpha(1);
+        draw_set_color(_c_ink);
+        draw_roundrect_ext(240, 60, 1040, 660, 24, 24, true);
+
+        draw_set_halign(fa_center);
+        draw_set_valign(fa_middle);
+        if (game_state == "instructions")
+        {
+            draw_text_transformed(640, 110, "Instructions", 2.5, 2.5, 0);
+            draw_set_halign(fa_left);
+            draw_set_valign(fa_top);
+            var _instructions =
+                pet_name + " is your new pocket companion. Keep " + pet_name + " fed, happy and rested!\n\n" +
+                "Feed (" + string(feed_cost) + " coins): raises Fullness by " + string(feed_amount) + ".\n" +
+                "Pet: raises Happiness by " + string(pet_amount) + ".\n" +
+                "Rest: raises Energy by " + string(rest_amount) + ".\n" +
+                "Play: raises Happiness by " + string(play_happiness) + " but uses " + string(play_energy_cost) + " Energy.\n\n" +
+                "Fullness, Happiness and Energy slowly go down while the care screen is open. " +
+                "Watch the bars and " + pet_name + "'s face to see what " + pet_name + " needs.\n\n" +
+                "Menu returns to the title screen. " + pet_name + " will be waiting right where you left off.";
+            draw_text_ext_transformed(290, 160, _instructions, 20, 700 / 1.2, 1.2, 1.2, 0);
+        }
+        else
+        {
+            draw_text_transformed(640, 110, "Credits", 2.5, 2.5, 0);
+            var _credits =
+                "Pocket Companion\n" +
+                "A university capstone project\n\n" +
+                "Design & Programming: [Your Name]\n\n" +
+                "Art: simple shapes drawn with GameMaker's built-in functions\n" +
+                "Font: GameMaker default font\n\n" +
+                "Made with GameMaker LTS 2026";
+            draw_set_valign(fa_top);
+            draw_text_ext_transformed(640, 180, _credits, 20, 700 / 1.3, 1.3, 1.3, 0);
+        }
+        break;
+
+    case "care":
+        // Side panel
+        draw_set_alpha(0.95);
+        draw_set_color(_c_panel);
+        draw_roundrect_ext(860, 30, 1250, 690, 24, 24, false);
+        draw_set_alpha(1);
+        draw_set_color(_c_ink);
+        draw_roundrect_ext(860, 30, 1250, 690, 24, 24, true);
+
+        // Name, stage and coins
+        draw_set_halign(fa_left);
+        draw_set_valign(fa_top);
+        draw_text_transformed(890, 48, pet_name, 2.5, 2.5, 0);
+        draw_text_transformed(890, 98, "Stage: " + pet_stage, 1.3, 1.3, 0);
+        draw_set_color(_c_coin);
+        draw_circle(900, 136, 9, false);
+        draw_set_color(_c_ink);
+        draw_circle(900, 136, 9, true);
+        draw_text_transformed(916, 126, "Coins: " + string(coins), 1.3, 1.3, 0);
+
+        // Stat bars
+        var _bar_names  = ["Fullness", "Happiness", "Energy"];
+        var _bar_values = [fullness, happiness, energy];
+        var _bar_colors = [_c_fullness, _c_happiness, _c_energy];
+        var _bar_x1 = 890;
+        var _bar_x2 = 1220;
+        for (var _n = 0; _n < 3; _n++)
+        {
+            var _label_y = 170 + _n * 62;
+            var _bar_y1  = _label_y + 22;
+            var _bar_y2  = _bar_y1 + 22;
+            var _value   = _bar_values[_n];
+
+            draw_set_color(_c_ink);
+            draw_set_halign(fa_left);
+            draw_text_transformed(_bar_x1, _label_y, _bar_names[_n], 1.2, 1.2, 0);
+            draw_set_halign(fa_right);
+            draw_text_transformed(_bar_x2, _label_y, string(round(_value)) + " / " + string(stat_max), 1.2, 1.2, 0);
+
+            draw_set_color(_c_bar_back);
+            draw_rectangle(_bar_x1, _bar_y1, _bar_x2, _bar_y2, false);
+            if (_value > 0)
+            {
+                draw_set_color(_bar_colors[_n]);
+                draw_rectangle(_bar_x1, _bar_y1, _bar_x1 + (_bar_x2 - _bar_x1) * (_value / stat_max), _bar_y2, false);
+            }
+            draw_set_color(_c_ink);
+            draw_rectangle(_bar_x1, _bar_y1, _bar_x2, _bar_y2, true);
+        }
+
+        // Reaction message area
+        draw_set_alpha(0.95);
+        draw_set_color(_c_panel);
+        draw_roundrect_ext(40, 610, 820, 690, 20, 20, false);
+        draw_set_alpha(1);
+        draw_set_color(_c_ink);
+        draw_roundrect_ext(40, 610, 820, 690, 20, 20, true);
+
+        var _message = (reaction_timer > 0) ? reaction_text : idle_text;
+        draw_set_halign(fa_left);
+        draw_set_valign(fa_middle);
+        draw_text_ext_transformed(64, 650, _message, 20, (820 - 64 - 24) / 1.3, 1.3, 1.3, 0);
+        break;
+}
+
+// ---------------------------------------------------------------------------
+// Buttons for the current screen, with hover feedback
+// ---------------------------------------------------------------------------
+var _buttons = screen_buttons[$ game_state];
+draw_set_halign(fa_center);
+draw_set_valign(fa_middle);
+for (var _i = 0; _i < array_length(_buttons); _i++)
+{
+    var _b = _buttons[_i];
+    var _hover = (_b.action == hover_action);
+    var _lift = _hover ? 3 : 0;
+
+    // Drop shadow
+    draw_set_alpha(0.25);
+    draw_set_color(c_black);
+    draw_roundrect_ext(_b.x1, _b.y1 + 4, _b.x2, _b.y2 + 4, 16, 16, false);
+    draw_set_alpha(1);
+
+    // Face, lifted and lighter when hovered
+    draw_set_color(_hover ? _c_button_hi : _c_button);
+    draw_roundrect_ext(_b.x1, _b.y1 - _lift, _b.x2, _b.y2 - _lift, 16, 16, false);
+
+    // Outline, thicker and accent-coloured when hovered
+    draw_set_color(_hover ? _c_accent : _c_ink);
+    draw_roundrect_ext(_b.x1, _b.y1 - _lift, _b.x2, _b.y2 - _lift, 16, 16, true);
+    if (_hover)
+    {
+        draw_roundrect_ext(_b.x1 + 1, _b.y1 - _lift + 1, _b.x2 - 1, _b.y2 - _lift - 1, 15, 15, true);
+        draw_roundrect_ext(_b.x1 + 2, _b.y1 - _lift + 2, _b.x2 - 2, _b.y2 - _lift - 2, 14, 14, true);
+    }
+
+    draw_set_color(_c_ink);
+    draw_text_transformed((_b.x1 + _b.x2) / 2, (_b.y1 + _b.y2) / 2 - _lift, _b.label, 1.5, 1.5, 0);
+}
+
+// Reset draw state for anything drawn after this event
+draw_set_halign(fa_left);
+draw_set_valign(fa_top);
+draw_set_alpha(1);
+draw_set_color(c_white);
