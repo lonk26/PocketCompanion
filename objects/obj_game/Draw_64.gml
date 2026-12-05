@@ -471,11 +471,12 @@ switch (game_state)
             draw_set_valign(fa_top);
             var _instructions =
                 "Keep " + pet_name + " fed, happy and rested! Progress is saved automatically.\n\n" +
-                food_paid_name + " (" + string(feed_cost) + " coins): +" + string(feed_amount) + " Fullness.     " +
-                "Pet: +" + string(pet_amount) + " Happiness.     Rest: +" + string(rest_amount) + " Energy.\n" +
-                "Each of these needs a " + string(care_cooldown_seconds) + "-second break after it helps.\n" +
-                food_free_name + " (free when you have under " + string(feed_cost) + " coins): +" + string(free_meal_amount) +
-                " Fullness, then a " + string(free_meal_cooldown_seconds) + "-second wait. Feeding at 100 Fullness is free.\n" +
+                "Feed: " + food_paid_name + " (" + string(feed_cost) + " coins, +" + string(feed_amount) + " Fullness), or " +
+                food_free_name + " (free under " + string(feed_cost) + " coins, +" + string(free_meal_amount) + ", " +
+                string(free_meal_cooldown_seconds) + "s wait).\n" +
+                "The button beside Feed opens the Food Menu with bigger meals.\n" +
+                "Pet: +" + string(pet_amount) + " Happiness. Rest: +" + string(rest_amount) + " Energy. " +
+                "Paid food, Pet and Rest each need a " + string(care_cooldown_seconds) + "-second break.\n" +
                 "At 0 Fullness " + pet_name + " is starving and loses Happiness faster. Any meal fixes it.\n\n" +
                 "Play: Toy Catch! Move with A/D or the arrow keys and catch toys for " + string(toy_round_seconds) +
                 " seconds: +" + string(toy_coins_per_toy) + " coin and +" + string(toy_happiness_per_toy) +
@@ -928,6 +929,178 @@ for (var _i = 0; _i < array_length(_buttons); _i++)
     draw_set_color(_enabled ? _c_ink : _c_disabled_text);
     var _btn_text_scale = min(1.5, (_b.x2 - _b.x1 - 24) / max(1, string_width(_b.label)));
     draw_text_transformed((_b.x1 + _b.x2) / 2, (_b.y1 + _b.y2) / 2 - _lift, _b.label, _btn_text_scale, _btn_text_scale, 0);
+
+    // Icon buttons: three-line menu icon
+    if ((_b[$ "icon"] ?? "") == "menu")
+    {
+        var _icx = (_b.x1 + _b.x2) / 2;
+        var _icy = (_b.y1 + _b.y2) / 2 - _lift;
+        for (var _il = -1; _il <= 1; _il++)
+        {
+            draw_line_width(_icx - 12, _icy + _il * 8, _icx + 12, _icy + _il * 8, 3);
+        }
+    }
+}
+
+// "Menu" tooltip above the Food Menu button while it is hovered
+if (game_state == "care" && hover_action == "food_menu")
+{
+    var _tip_text = "Menu";
+    var _tip_w = string_width(_tip_text) + 16;
+    var _tip_cx = 1196;
+    var _tip_y2 = 360;
+    var _tip_y1 = _tip_y2 - 24;
+    draw_set_color(_c_ink);
+    draw_roundrect_ext(_tip_cx - _tip_w / 2, _tip_y1, _tip_cx + _tip_w / 2, _tip_y2, 8, 8, false);
+    draw_triangle(_tip_cx - 6, _tip_y2, _tip_cx + 6, _tip_y2, _tip_cx, _tip_y2 + 6, false);
+    draw_set_color(_c_panel);
+    draw_set_halign(fa_center);
+    draw_set_valign(fa_middle);
+    draw_text(_tip_cx, (_tip_y1 + _tip_y2) / 2, _tip_text);
+}
+
+// ---------------------------------------------------------------------------
+// Food Menu panel (care screen), drawn over the care controls
+// ---------------------------------------------------------------------------
+if (food_menu_open && game_state == "care")
+{
+    draw_set_alpha(0.4);
+    draw_set_color(c_black);
+    draw_rectangle(0, 0, gui_width, gui_height, false);
+    draw_set_alpha(1);
+
+    var _fmp = food_menu_panel;
+    draw_set_color(_c_panel);
+    draw_roundrect_ext(_fmp.x1, _fmp.y1, _fmp.x2, _fmp.y2, 24, 24, false);
+    draw_set_color(_c_ink);
+    draw_roundrect_ext(_fmp.x1, _fmp.y1, _fmp.x2, _fmp.y2, 24, 24, true);
+
+    var _fm_cx = (_fmp.x1 + _fmp.x2) / 2;
+    draw_set_halign(fa_center);
+    draw_set_valign(fa_middle);
+    draw_heading(_fm_cx, _fmp.y1 + 38, "Food Menu", 2.5);
+
+    // Coin balance, centred under the title
+    var _fm_coin_text = "Coins: " + string(coins);
+    var _fm_coin_w = 24 + string_width(_fm_coin_text) * 1.3;
+    var _fm_coin_x = _fm_cx - _fm_coin_w / 2;
+    var _fm_coin_y = _fmp.y1 + 84;
+    draw_set_color(_c_coin);
+    draw_circle(_fm_coin_x + 9, _fm_coin_y, 9, false);
+    draw_set_color(_c_ink);
+    draw_circle(_fm_coin_x + 9, _fm_coin_y, 9, true);
+    draw_set_halign(fa_left);
+    draw_text_transformed(_fm_coin_x + 24, _fm_coin_y, _fm_coin_text, 1.3, 1.3, 0);
+
+    for (var _fr = 0; _fr < array_length(foods); _fr++)
+    {
+        var _food    = foods[_fr];
+        var _fm_why  = food_block_reason(_food);
+        var _fm_ok   = (_fm_why == "");
+        var _fm_hot  = (_fr == food_menu_hover);
+        var _fm_x1   = food_menu_row_x1;
+        var _fm_x2   = food_menu_row_x2;
+        var _fm_y1   = food_menu_row_y + _fr * (food_menu_row_h + food_menu_row_gap);
+        var _fm_y2   = _fm_y1 + food_menu_row_h;
+
+        // Row background and outline, matching the regular buttons
+        draw_set_color(!_fm_ok ? _c_bar_back : (_fm_hot ? _c_button_hi : _c_button));
+        draw_roundrect_ext(_fm_x1, _fm_y1, _fm_x2, _fm_y2, 14, 14, false);
+        draw_set_color(!_fm_ok ? _c_disabled_text : (_fm_hot ? _c_accent : _c_ink));
+        draw_roundrect_ext(_fm_x1, _fm_y1, _fm_x2, _fm_y2, 14, 14, true);
+        if (_fm_hot)
+        {
+            draw_roundrect_ext(_fm_x1 + 1, _fm_y1 + 1, _fm_x2 - 1, _fm_y2 - 1, 13, 13, true);
+        }
+
+        // Three lines, each centred on its own y: name | price, boosts, status
+        var _fm_text_c = _fm_ok ? _c_ink : _c_disabled_text;
+        var _fm_top_y  = _fm_y1 + 18;
+        var _fm_mid_y  = _fm_y1 + 44;
+        var _fm_low_y  = _fm_y1 + 68;
+
+        // Name
+        draw_set_halign(fa_left);
+        draw_set_valign(fa_middle);
+        draw_set_color(_fm_text_c);
+        draw_text_transformed(_fm_x1 + 16, _fm_top_y, _food.name, 1.3, 1.3, 0);
+
+        // Mythic badge: gold tag with a star, right after the name
+        if (_food.mythic)
+        {
+            var _bd_x1 = _fm_x1 + 16 + string_width(_food.name) * 1.3 + 10;
+            var _bd_x2 = _bd_x1 + 30 + string_width("Mythic");
+            draw_set_color(_c_coin);
+            draw_roundrect_ext(_bd_x1, _fm_top_y - 11, _bd_x2, _fm_top_y + 11, 10, 10, false);
+            draw_set_color(_c_ink);
+            draw_roundrect_ext(_bd_x1, _fm_top_y - 11, _bd_x2, _fm_top_y + 11, 10, 10, true);
+            var _st_x = _bd_x1 + 13;
+            for (var _sp = 0; _sp < 5; _sp++)
+            {
+                var _sa = 90 + _sp * 72;
+                var _so_x = _st_x + lengthdir_x(8, _sa);
+                var _so_y = _fm_top_y + lengthdir_y(8, _sa);
+                draw_triangle(_st_x, _fm_top_y, _so_x, _so_y,
+                              _st_x + lengthdir_x(3.5, _sa - 36), _fm_top_y + lengthdir_y(3.5, _sa - 36), false);
+                draw_triangle(_st_x, _fm_top_y, _so_x, _so_y,
+                              _st_x + lengthdir_x(3.5, _sa + 36), _fm_top_y + lengthdir_y(3.5, _sa + 36), false);
+            }
+            draw_text(_bd_x1 + 24, _fm_top_y, "Mythic");
+        }
+
+        // Price on the top line, right-aligned
+        draw_set_halign(fa_right);
+        draw_set_color(_fm_text_c);
+        var _fm_price = _food.free ? "Free" : string(_food.cost) + " coins";
+        draw_text_transformed(_fm_x2 - 16, _fm_top_y, _fm_price, 1.3, 1.3, 0);
+
+        // Middle line: stat boosts across the card, separated by a drawn
+        // middle dot (the default font may not include the dot character)
+        draw_set_halign(fa_left);
+        draw_set_color(_fm_text_c);
+        var _fm_amounts = [_food.fullness, _food.happiness, _food.energy];
+        var _fm_stat_names = ["Fullness", "Happiness", "Energy"];
+        var _fm_bx = _fm_x1 + 16;
+        var _fm_first = true;
+        for (var _fa = 0; _fa < 3; _fa++)
+        {
+            if (_fm_amounts[_fa] > 0)
+            {
+                if (!_fm_first)
+                {
+                    draw_circle(_fm_bx + 9, _fm_mid_y, 2, false);
+                    _fm_bx += 18;
+                }
+                var _fm_part = "+" + string(_fm_amounts[_fa]) + " " + _fm_stat_names[_fa];
+                draw_text(_fm_bx, _fm_mid_y, _fm_part);
+                _fm_bx += string_width(_fm_part);
+                _fm_first = false;
+            }
+        }
+
+        // Bottom line, right-aligned: one status at a time. Recomputed every
+        // frame, so cooldown countdowns stay live while the menu is open.
+        draw_set_halign(fa_right);
+        draw_set_color(_fm_ok ? _c_leaf_dark : _c_accent);
+        draw_text(_fm_x2 - 16, _fm_low_y, _fm_ok ? "Click to feed" : _fm_why);
+    }
+
+    // Close button
+    var _fmc = food_menu_close;
+    var _fmc_lift = food_menu_close_hover ? 3 : 0;
+    draw_set_alpha(0.25);
+    draw_set_color(c_black);
+    draw_roundrect_ext(_fmc.x1, _fmc.y1 + 4, _fmc.x2, _fmc.y2 + 4, 16, 16, false);
+    draw_set_alpha(1);
+    draw_set_color(food_menu_close_hover ? _c_button_hi : _c_button);
+    draw_roundrect_ext(_fmc.x1, _fmc.y1 - _fmc_lift, _fmc.x2, _fmc.y2 - _fmc_lift, 16, 16, false);
+    draw_set_color(food_menu_close_hover ? _c_accent : _c_ink);
+    draw_roundrect_ext(_fmc.x1, _fmc.y1 - _fmc_lift, _fmc.x2, _fmc.y2 - _fmc_lift, 16, 16, true);
+    draw_set_color(_c_ink);
+    draw_set_halign(fa_center);
+    draw_text_transformed((_fmc.x1 + _fmc.x2) / 2, (_fmc.y1 + _fmc.y2) / 2 - _fmc_lift, "Close", 1.5, 1.5, 0);
+    draw_set_halign(fa_left);
+    draw_set_valign(fa_top);
 }
 
 // ---------------------------------------------------------------------------

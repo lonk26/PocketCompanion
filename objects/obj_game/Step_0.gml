@@ -228,6 +228,59 @@ if (_modal)
         hover_action = "debug_panel";
     }
 }
+else if (food_menu_open && game_state == "care")
+{
+    // The Food Menu takes all input, so nothing clicks through to the care
+    // controls underneath. Only foods that can be eaten right now are hovered.
+    hover_action = "";
+    food_menu_hover = -1;
+    for (var _fi = 0; _fi < array_length(foods); _fi++)
+    {
+        var _row_y1 = food_menu_row_y + _fi * (food_menu_row_h + food_menu_row_gap);
+        if (point_in_rectangle(_mx, _my, food_menu_row_x1, _row_y1, food_menu_row_x2, _row_y1 + food_menu_row_h)
+            && food_block_reason(foods[_fi]) == "")
+        {
+            food_menu_hover = _fi;
+            hover_action = "food_menu_row";   // hand cursor
+        }
+    }
+    var _fmc = food_menu_close;
+    food_menu_close_hover = point_in_rectangle(_mx, _my, _fmc.x1, _fmc.y1, _fmc.x2, _fmc.y2);
+    if (food_menu_close_hover)
+    {
+        hover_action = "food_menu_close";
+    }
+
+    if (keyboard_check_pressed(vk_escape))
+    {
+        food_menu_open = false;
+    }
+    else if (mouse_check_button_pressed(mb_left))
+    {
+        if (food_menu_close_hover)
+        {
+            food_menu_open = false;
+        }
+        else if (food_menu_hover >= 0)
+        {
+            // Buy and eat at once, then close so the eating reaction shows.
+            // The reason is checked again right before paying.
+            var _menu_food = foods[food_menu_hover];
+            if (food_block_reason(_menu_food) == "")
+            {
+                food_eat(_menu_food);
+                food_menu_open = false;
+                _save_now = true;
+            }
+        }
+    }
+    if (!food_menu_open)
+    {
+        hover_action = "";
+        food_menu_hover = -1;
+        food_menu_close_hover = false;
+    }
+}
 else if (celebration_open)
 {
     // The celebration also takes all input; only Keep Playing works
@@ -314,27 +367,25 @@ switch (_action)
             // No charge and no free-meal cooldown when already full
             set_reaction(pet_name + " is already full. No need to spend coins!", "okay", false);
         }
-        else if (coins >= feed_cost)
+        else
         {
-            // Chicken Bites; the button is disabled during the wait, and the
-            // check is repeated here so a repeat click can never get through
-            if (feed_cooldown_timer <= 0)
+            // Quick feed: Chicken Bites when affordable, Plain Kibble below
+            // feed_cost coins. The button is disabled during either wait, and
+            // food_block_reason repeats the check so a repeat click never
+            // gets through.
+            var _quick_food = foods[(coins >= feed_cost) ? 1 : 0];
+            if (food_block_reason(_quick_food) == "")
             {
-                coins   -= feed_cost;
-                fullness = clamp(fullness + feed_amount, stat_min, stat_max);
-                feed_cooldown_timer = care_cooldown_seconds;
-                set_reaction("Nom nom! " + pet_name + " munches the " + food_paid_name + ".", "eating", true);
+                food_eat(_quick_food);
                 _save_now = true;
             }
         }
-        else if (free_meal_cooldown_timer <= 0)
-        {
-            // Plain Kibble, then its own longer wait before the next one
-            fullness = clamp(fullness + free_meal_amount, stat_min, stat_max);
-            free_meal_cooldown_timer = free_meal_cooldown_seconds;
-            set_reaction(pet_name + " crunches some " + food_free_name + ". (+" + string(free_meal_amount) + " Fullness)", "eating", true);
-            _save_now = true;
-        }
+        break;
+
+    case "food_menu":
+        food_menu_open = true;
+        food_menu_hover = -1;
+        food_menu_close_hover = false;
         break;
 
     case "pet":
@@ -578,10 +629,10 @@ if (game_state == "toy_play" && _state_before == "toy_play")
 
 // ---------------------------------------------------------------------------
 // Gentle stat decline, only while the care screen is open
-// (paused on the menus, during Toy Catch, while Test Stats is open and during
-// the Adult celebration)
+// (paused on the menus, during Toy Catch, while Test Stats or the Food Menu is
+// open and during the Adult celebration)
 // ---------------------------------------------------------------------------
-var _care_running = (game_state == "care" && !debug_panel_open && !celebration_open);
+var _care_running = (game_state == "care" && !debug_panel_open && !celebration_open && !food_menu_open);
 if (_care_running)
 {
     var _happiness_rate = happiness_decay;

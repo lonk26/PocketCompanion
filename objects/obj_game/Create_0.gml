@@ -79,13 +79,109 @@ free_meal_cooldown_timer   = 0;     // seconds left; counts down on every screen
 pet_amount       = 10;
 rest_amount      = 20;
 
-// Short wait after Chicken Bites, Pet or Rest. Each action has its own timer,
-// started only when the action actually raised its stat. Not saved: these
-// short timers start at 0 on every launch.
+// Short wait after paid food, Pet or Rest, started only when the action
+// actually raised a stat. feed_cooldown_timer is one timer shared by every
+// paid food (quick feed and the Food Menu). Plain Kibble keeps its own
+// free_meal_cooldown_timer. Not saved: these short timers start at 0 on
+// every launch.
 care_cooldown_seconds = 4;
 feed_cooldown_timer   = 0;
 pet_cooldown_timer    = 0;
 rest_cooldown_timer   = 0;
+
+// ---------------------------------------------------------------------------
+// Foods. Index 0 is Plain Kibble (free, only with fewer than feed_cost coins)
+// and index 1 is Chicken Bites; quick feed uses these two.
+// ---------------------------------------------------------------------------
+foods = [
+    { name: food_free_name, cost: 0, free: true, mythic: false,
+      fullness: free_meal_amount, happiness: 0, energy: 0,
+      text: "%s crunches some " + food_free_name + ". (+" + string(free_meal_amount) + " Fullness)" },
+    { name: food_paid_name, cost: feed_cost, free: false, mythic: false,
+      fullness: feed_amount, happiness: 0, energy: 0,
+      text: "Nom nom! %s munches the " + food_paid_name + "." },
+    { name: "Salmon Morsels", cost: 8, free: false, mythic: false,
+      fullness: 30, happiness: 15, energy: 0,
+      text: "Yum! %s savors the Salmon Morsels." },
+    { name: "Moon Feast", cost: 15, free: false, mythic: true,
+      fullness: 55, happiness: 30, energy: 25,
+      text: "%s feasts on the Moon Feast! What a treat!" }
+];
+
+// True if eating the food would raise at least one stat (stats stop at 100)
+food_can_help = function(_food)
+{
+    return (_food.fullness  > 0 && fullness  < stat_max)
+        || (_food.happiness > 0 && happiness < stat_max)
+        || (_food.energy    > 0 && energy    < stat_max);
+};
+
+// Why a food cannot be eaten right now, or "" if it can
+food_block_reason = function(_food)
+{
+    if (_food.free)
+    {
+        if (coins >= feed_cost)
+        {
+            return "Only under " + string(feed_cost) + " coins";
+        }
+        if (free_meal_cooldown_timer > 0)
+        {
+            return "Cooldown: " + string(ceil(free_meal_cooldown_timer)) + "s";
+        }
+    }
+    else
+    {
+        // Coins first: a food you cannot afford says so even during the wait
+        if (coins < _food.cost)
+        {
+            return "Not enough coins";
+        }
+        if (feed_cooldown_timer > 0)
+        {
+            return "Cooldown: " + string(ceil(feed_cooldown_timer)) + "s";
+        }
+    }
+    if (!food_can_help(_food))
+    {
+        return "Stats already full";
+    }
+    return "";
+};
+
+// Eat a food: pay (or start the Plain Kibble wait), raise its stats up to
+// 100, start the shared paid-food wait and show the eating reaction. The
+// caller checks food_block_reason first and saves afterwards.
+food_eat = function(_food)
+{
+    fullness  = clamp(fullness  + _food.fullness,  stat_min, stat_max);
+    happiness = clamp(happiness + _food.happiness, stat_min, stat_max);
+    energy    = clamp(energy    + _food.energy,    stat_min, stat_max);
+    if (_food.free)
+    {
+        free_meal_cooldown_timer = free_meal_cooldown_seconds;
+    }
+    else
+    {
+        coins -= _food.cost;
+        feed_cooldown_timer = care_cooldown_seconds;
+    }
+    set_reaction(string_replace(_food.text, "%s", pet_name), "eating", true);
+};
+
+// Food Menu panel (a modal on the care screen)
+food_menu_open        = false;
+food_menu_hover       = -1;     // row under the mouse (available rows only), or -1
+food_menu_close_hover = false;
+// Cards have three lines: name and badge | price, stat boosts, status.
+// Step uses these same bounds for hover and clicks.
+food_menu_panel       = { x1: 360, y1: 60, x2: 920, y2: 614 };
+food_menu_row_x1      = 384;
+food_menu_row_x2      = 896;
+food_menu_row_y       = 178;    // top of the first card
+food_menu_row_h       = 84;
+food_menu_row_gap     = 8;
+food_menu_close       = { x1: 560, y1: 552, x2: 720, y2: 596 };
 
 // Gentle decline while the care screen is open, in points per second
 fullness_decay  = 0.25;
@@ -295,11 +391,14 @@ screen_buttons = {
     ],
     // Feed (0), Pet (1), Rest (2) and Play (3) labels are updated in Step
     care: [
-        { label: food_paid_name + " (" + string(feed_cost) + " coins)", action: "feed", x1: 890, y1: 370, x2: 1220, y2: 418 },
+        { label: food_paid_name + " (" + string(feed_cost) + " coins)", action: "feed", x1: 890, y1: 370, x2: 1160, y2: 418 },
         { label: "Pet",  action: "pet",  x1: 890, y1: 428, x2: 1220, y2: 476 },
         { label: "Rest", action: "rest", x1: 890, y1: 486, x2: 1220, y2: 534 },
         { label: "Play", action: "play", x1: 890, y1: 544, x2: 1220, y2: 592 },
-        { label: "Menu", action: "menu", x1: 890, y1: 610, x2: 1220, y2: 658 }
+        { label: "Menu", action: "menu", x1: 890, y1: 610, x2: 1220, y2: 658 },
+        // Food Menu: small square to the right of quick feed, drawn as a
+        // three-line icon with a "Menu" tooltip
+        { label: "", action: "food_menu", icon: "menu", x1: 1172, y1: 370, x2: 1220, y2: 418 }
     ],
     toy_ready: [
         { label: "Start",         action: "toy_start",  x1: 380, y1: 480, x2: 620, y2: 534 },
@@ -555,6 +654,7 @@ new_game_state = function()
     growth_blocked_need         = "";
     adult_celebration_dismissed = false;
     celebration_open            = false;
+    food_menu_open              = false;
     pet_stage   = growth_stage_names[0];
     is_starving = false;
     reaction_text  = "";
