@@ -20,7 +20,10 @@ var _c_sky_top    = make_color_rgb(150, 205, 240);
 var _c_sky_bottom = make_color_rgb(214, 238, 250);
 var _c_curtain    = make_color_rgb(232, 150, 150);
 var _c_pot        = make_color_rgb(200, 110, 80);
+var _c_pot_rim    = make_color_rgb(178, 92, 66);
+var _c_soil       = make_color_rgb(92, 62, 44);
 var _c_leaf       = make_color_rgb(110, 170, 100);
+var _c_leaf_dark  = make_color_rgb(84, 140, 80);
 var _c_rug        = make_color_rgb(150, 190, 180);
 var _c_rug_inner  = make_color_rgb(190, 220, 210);
 var _c_pet        = make_color_rgb(255, 214, 170);
@@ -34,6 +37,7 @@ var _c_button     = make_color_rgb(255, 214, 165);
 var _c_button_hi  = make_color_rgb(255, 238, 205);
 var _c_accent     = make_color_rgb(230, 120, 80);
 var _c_bar_back   = make_color_rgb(225, 215, 205);
+var _c_disabled_text = make_color_rgb(150, 135, 125);
 var _c_fullness   = make_color_rgb(240, 160, 70);
 var _c_happiness  = make_color_rgb(240, 120, 150);
 var _c_energy     = make_color_rgb(100, 170, 220);
@@ -103,50 +107,60 @@ draw_circle(630, 164, 10, false);
 draw_set_color(_c_coin);
 draw_circle(630, 152, 7, false);
 
-// Potted plant
-draw_set_color(_c_leaf);
-draw_ellipse(722, 360, 762, 430, false);
-draw_ellipse(758, 350, 798, 430, false);
-draw_ellipse(740, 330, 780, 420, false);
+// Potted plant: a tapered pot with a rim and a dark soil opening, and stems
+// that grow up out of the soil. Every leaf sits above the rim, so nothing
+// pokes through the pot walls.
+var _pot_cx   = 760;
+var _soil_y   = 405;                    // centre of the pot opening
 draw_set_color(_c_pot);
-draw_rectangle(735, 412, 787, _floor_y, false);
-draw_rectangle(728, 404, 794, 418, false);
+draw_triangle(732, 418, 788, 418, 780, _floor_y, false);
+draw_triangle(732, 418, 780, _floor_y, 740, _floor_y, false);
+draw_set_color(_c_pot_rim);
+draw_roundrect_ext(724, 400, 796, 422, 6, 6, false);
+draw_set_color(_c_soil);
+draw_ellipse(731, 399, 789, 411, false);
+
+var _stem_dirs = [128, 108, 90, 72, 52];   // degrees, 90 = straight up
+var _stem_lens = [42, 58, 66, 58, 42];
+for (var _p = 0; _p < 5; _p++)
+{
+    var _dir = _stem_dirs[_p];
+    var _base_x = _pot_cx + (_p - 2) * 6;
+    var _end_x = _base_x + lengthdir_x(_stem_lens[_p], _dir);
+    var _end_y = _soil_y + lengthdir_y(_stem_lens[_p], _dir);
+    draw_set_color(_c_leaf_dark);
+    draw_line_width(_base_x, _soil_y, _end_x, _end_y, 3);
+
+    // Leaf: a pointed diamond continuing along the stem
+    var _tip_x = _end_x + lengthdir_x(30, _dir);
+    var _tip_y = _end_y + lengthdir_y(30, _dir);
+    var _mid_x = _end_x + lengthdir_x(14, _dir);
+    var _mid_y = _end_y + lengthdir_y(14, _dir);
+    var _side_x = lengthdir_x(10, _dir + 90);
+    var _side_y = lengthdir_y(10, _dir + 90);
+    draw_set_color((_p mod 2 == 0) ? _c_leaf : _c_leaf_dark);
+    draw_triangle(_end_x, _end_y, _mid_x + _side_x, _mid_y + _side_y, _tip_x, _tip_y, false);
+    draw_triangle(_end_x, _end_y, _mid_x - _side_x, _mid_y - _side_y, _tip_x, _tip_y, false);
+}
+
+// Rim highlight
+draw_set_color(_c_pot);
+draw_line_width(728, 418, 792, 418, 2);
 
 // ---------------------------------------------------------------------------
 // Pet (title, care and Toy Catch screens)
 // ---------------------------------------------------------------------------
 if (game_state != "instructions" && game_state != "credits")
 {
-    var _px = 430;
-    var _base_y = 450;      // body centre when resting on the ground
-    var _s = 1.1;           // drawing scale
-    var _show_rug = true;
-    if (game_state == "title" || game_state == "toy_ready" || game_state == "toy_results")
-    {
-        _px = 1080;
-        _base_y = 540;
-        _s = 0.9;
-    }
-    else if (game_state == "toy_play")
-    {
-        _s = toy_mochi_scale;
-        _px = toy_mochi_x;
-        _base_y = toy_ground_y - 74 * _s;
-        _show_rug = false;
-    }
-
-    var _ground = _base_y + 74 * _s;
-
-    // Idle breathing (squash and stretch) and a hop after care actions
-    var _breathe = sin(anim_time * 2.5) * 2 * _s;
-    var _hop = 0;
-    if (hop_timer > 0)
-    {
-        _hop = sin((1 - hop_timer / hop_duration) * pi) * 24 * _s;
-    }
-    var _rx = 90 * _s - _breathe * 0.5;
-    var _ry = 74 * _s + _breathe;
-    var _cy = _ground - _ry - _hop;
+    // Position, scale, breathing and hop come from update_pet_layout() in
+    // Step, the same values Toy Catch uses for catching toys
+    var _px       = pet_x;
+    var _s        = pet_scale;
+    var _ground   = pet_ground;
+    var _rx       = pet_rx;
+    var _ry       = pet_ry;
+    var _cy       = pet_cy;
+    var _show_rug = pet_show_rug;
 
     // Rug (not during Toy Catch, where Mochi runs around) and shadow
     if (_show_rug)
@@ -189,7 +203,13 @@ if (game_state != "instructions" && game_state != "credits")
     var _eye_y = _cy - 12 * _s;
     var _blink = (anim_time mod 4) < 0.12;
     draw_set_color(_c_ink);
-    if (pet_mood == "sleepy" || _blink)
+    if (pet_mood == "hungry")
+    {
+        // Worried brows slanting up toward the middle
+        draw_line_width(_px - 46 * _s, _eye_y - 14 * _s, _px - 22 * _s, _eye_y - 22 * _s, 3 * _s);
+        draw_line_width(_px + 22 * _s, _eye_y - 22 * _s, _px + 46 * _s, _eye_y - 14 * _s, 3 * _s);
+    }
+    if (pet_mood == "sleepy" || (_blink && pet_mood != "hungry"))
     {
         draw_line_width(_px - 42 * _s, _eye_y, _px - 22 * _s, _eye_y, 3 * _s);
         draw_line_width(_px + 22 * _s, _eye_y, _px + 42 * _s, _eye_y, 3 * _s);
@@ -208,6 +228,22 @@ if (game_state != "instructions" && game_state != "credits")
     if (pet_mood == "sleepy")
     {
         draw_ellipse(_px - 5 * _s, _cy + 12 * _s, _px + 5 * _s, _cy + 20 * _s, false);
+    }
+    else if (pet_mood == "hungry")
+    {
+        // Open, wobbly mouth with a drop of drool
+        var _wobble = sin(anim_time * 6) * 1.5 * _s;
+        draw_ellipse(_px - 10 * _s, _cy + 8 * _s + _wobble, _px + 10 * _s, _cy + 26 * _s, false);
+        draw_set_color(_c_energy);
+        draw_circle(_px + 8 * _s, _cy + 30 * _s, 3 * _s, false);
+
+        // Tummy rumble beside the body
+        draw_set_color(_c_accent);
+        draw_set_halign(fa_left);
+        draw_set_valign(fa_middle);
+        var _rumble_y = _cy + 30 * _s + sin(anim_time * 8) * 3 * _s;
+        draw_text_transformed(_px + _rx + 6 * _s, _rumble_y, "grumble...", 1.2 * _s, 1.2 * _s, 0);
+        draw_set_valign(fa_top);
     }
     else
     {
@@ -283,7 +319,7 @@ switch (game_state)
 
         draw_set_halign(fa_center);
         draw_set_valign(fa_middle);
-        draw_text_transformed(640, 100, "Pocket Companion", 3, 3, 0);
+        draw_heading(640, 100, "Pocket Companion", 3);
         draw_text_transformed(640, 152, "A tiny friend who needs your care", 1.2, 1.2, 0);
         break;
 
@@ -300,27 +336,28 @@ switch (game_state)
         draw_set_valign(fa_middle);
         if (game_state == "instructions")
         {
-            draw_text_transformed(640, 110, "Instructions", 2.5, 2.5, 0);
+            draw_heading(640, 110, "Instructions", 2.5);
             draw_set_halign(fa_left);
             draw_set_valign(fa_top);
             var _instructions =
-                pet_name + " is your new pocket companion. Keep " + pet_name + " fed, happy and rested!\n\n" +
-                "Feed (" + string(feed_cost) + " coins): +" + string(feed_amount) + " Fullness. " +
-                "With fewer than " + string(feed_cost) + " coins, Feed becomes a free basic meal: +" + string(free_meal_amount) + " Fullness. " +
-                "Nothing is charged when Fullness is already 100.\n" +
+                "Keep " + pet_name + " fed, happy and rested! Progress is saved automatically.\n\n" +
+                "Feed (" + string(feed_cost) + " coins): +" + string(feed_amount) + " Fullness, whenever you can afford it.\n" +
+                "Free basic meal (only with fewer than " + string(feed_cost) + " coins): +" + string(free_meal_amount) +
+                " Fullness, then a " + string(free_meal_cooldown_seconds) + "-second wait before the next one. " +
+                "When Fullness is already 100, feeding costs nothing and starts no wait.\n" +
+                "At 0 Fullness " + pet_name + " is starving and loses Happiness faster. Any meal fixes it.\n" +
                 "Pet: +" + string(pet_amount) + " Happiness.     Rest: +" + string(rest_amount) + " Energy.\n\n" +
-                "Play: Toy Catch! Move " + pet_name + " with A/D or the arrow keys and catch falling toys for " +
-                string(toy_round_seconds) + " seconds. Each toy gives +" + string(toy_coins_per_toy) + " coin and +" +
-                string(toy_happiness_per_toy) + " Happiness (up to " + string(toy_coin_cap) + " coins and " +
-                string(toy_happiness_cap) + " Happiness). After a rewarded round, Play is practice only (no rewards) for " +
-                string(toy_cooldown_seconds) + " seconds. Esc leaves a round with no rewards.\n\n" +
-                "Needs slowly go down on the care screen, but not during Toy Catch or on the menus. " +
-                "Menu keeps " + pet_name + "'s progress for this session.";
+                "Play: Toy Catch! Move with A/D or the arrow keys and catch toys for " + string(toy_round_seconds) +
+                " seconds: +" + string(toy_coins_per_toy) + " coin and +" + string(toy_happiness_per_toy) +
+                " Happiness each (up to " + string(toy_coin_cap) + " coins and " + string(toy_happiness_cap) +
+                " Happiness). After a rewarded round, Play is practice only for " + string(toy_cooldown_seconds) +
+                " seconds. Esc leaves a round with no rewards.\n\n" +
+                "Needs go down only on the care screen.";
             draw_text_ext_transformed(290, 160, _instructions, 20, 700 / 1.15, 1.15, 1.15, 0);
         }
         else
         {
-            draw_text_transformed(640, 110, "Credits", 2.5, 2.5, 0);
+            draw_heading(640, 110, "Credits", 2.5);
             var _credits =
                 "Pocket Companion\n" +
                 "A university capstone project\n\n" +
@@ -345,7 +382,7 @@ switch (game_state)
         // Name, stage and coins
         draw_set_halign(fa_left);
         draw_set_valign(fa_top);
-        draw_text_transformed(890, 48, pet_name, 2.5, 2.5, 0);
+        draw_heading(890, 48, pet_name, 2.5);
         draw_text_transformed(890, 98, "Stage: " + pet_stage, 1.3, 1.3, 0);
         draw_set_color(_c_coin);
         draw_circle(900, 136, 9, false);
@@ -368,7 +405,17 @@ switch (game_state)
 
             draw_set_color(_c_ink);
             draw_set_halign(fa_left);
-            draw_text_transformed(_bar_x1, _label_y, _bar_names[_n], 1.2, 1.2, 0);
+            if (_n == 0 && is_starving)
+            {
+                // Critical hunger warning on the Fullness bar
+                draw_set_color(_c_accent);
+                draw_text_transformed(_bar_x1, _label_y, "Fullness - STARVING!", 1.2, 1.2, 0);
+                draw_set_color(_c_ink);
+            }
+            else
+            {
+                draw_text_transformed(_bar_x1, _label_y, _bar_names[_n], 1.2, 1.2, 0);
+            }
             draw_set_halign(fa_right);
             draw_text_transformed(_bar_x2, _label_y, string(round(_value)) + " / " + string(stat_max), 1.2, 1.2, 0);
 
@@ -408,7 +455,7 @@ switch (game_state)
 
         draw_set_halign(fa_center);
         draw_set_valign(fa_middle);
-        draw_text_transformed(630, 105, "Toy Catch", 3, 3, 0);
+        draw_heading(630, 105, "Toy Catch", 3);
 
         draw_set_valign(fa_top);
         var _controls =
@@ -437,7 +484,7 @@ switch (game_state)
         draw_roundrect_ext(341, 271, 919, 449, 17, 17, true);
         draw_set_color(_c_ink);
         draw_set_valign(fa_middle);
-        draw_text_transformed(630, 310, _mode_title, 2, 2, 0);
+        draw_heading(630, 310, _mode_title, 2);
         draw_set_valign(fa_top);
         draw_text_ext_transformed(630, 345, _mode_text, 22, 540 / 1.2, 1.2, 1.2, 0);
         break;
@@ -512,10 +559,10 @@ switch (game_state)
         draw_set_valign(fa_middle);
         draw_set_halign(fa_left);
         draw_set_color(toy_time_left <= 5 ? _c_accent : _c_ink);
-        draw_text_transformed(70, 56, "Time: " + string(ceil(toy_time_left)), 2, 2, 0);
+        draw_heading(70, 56, "Time: " + string(ceil(toy_time_left)), 2);
         draw_set_color(_c_ink);
         draw_set_halign(fa_center);
-        draw_text_transformed(640, 56, "Toys caught: " + string(toy_score), 2, 2, 0);
+        draw_heading(640, 56, "Toys caught: " + string(toy_score), 2);
         draw_set_halign(fa_right);
         draw_set_color(toy_is_practice ? _c_energy : _c_leaf);
         draw_text_transformed(1210, 44, toy_is_practice ? "PRACTICE" : "REWARD ROUND", 1.5, 1.5, 0);
@@ -534,8 +581,8 @@ switch (game_state)
 
         draw_set_halign(fa_center);
         draw_set_valign(fa_middle);
-        draw_text_transformed(630, 105, toy_is_practice ? "Practice Complete!" : "Time's Up!", 3, 3, 0);
-        draw_text_transformed(630, 175, "Toys caught: " + string(toy_score), 2, 2, 0);
+        draw_heading(630, 105, toy_is_practice ? "Practice Complete!" : "Time's Up!", 3);
+        draw_heading(630, 175, "Toys caught: " + string(toy_score), 2);
 
         draw_set_color(toy_is_practice ? _c_practice_bg : _c_reward_bg);
         draw_roundrect_ext(340, 220, 920, 450, 18, 18, false);
@@ -546,7 +593,7 @@ switch (game_state)
         draw_set_color(_c_ink);
         if (toy_is_practice)
         {
-            draw_text_transformed(630, 265, "Practice round", 2, 2, 0);
+            draw_heading(630, 265, "Practice round", 2);
             var _practice_note = "No rewards for practice rounds.\n";
             if (toy_cooldown_timer > 0)
             {
@@ -561,8 +608,8 @@ switch (game_state)
         }
         else if (toy_reward_coins > 0)
         {
-            draw_text_transformed(630, 265, "Reward", 2, 2, 0);
-            draw_text_transformed(630, 315, "+" + string(toy_reward_coins) + " coins     +" + string(round(toy_reward_happiness)) + " Happiness", 2, 2, 0);
+            draw_heading(630, 265, "Reward", 2);
+            draw_heading(630, 315, "+" + string(toy_reward_coins) + " coins     +" + string(round(toy_reward_happiness)) + " Happiness", 2);
             var _reward_note = "";
             if (round(toy_reward_happiness) < min(toy_score * toy_happiness_per_toy, toy_happiness_cap))
             {
@@ -575,7 +622,7 @@ switch (game_state)
         }
         else
         {
-            draw_text_transformed(630, 265, "No reward", 2, 2, 0);
+            draw_heading(630, 265, "No reward", 2);
             draw_set_valign(fa_top);
             draw_text_ext_transformed(630, 305,
                 "No toys caught this time.\nNo cooldown started, so you can try again right away.",
@@ -593,21 +640,36 @@ draw_set_valign(fa_middle);
 for (var _i = 0; _i < array_length(_buttons); _i++)
 {
     var _b = _buttons[_i];
-    var _hover = (_b.action == hover_action);
+    var _enabled = (_b[$ "enabled"] ?? true);
+    var _hover = _enabled && (_b.action == hover_action);
     var _lift = _hover ? 3 : 0;
 
-    // Drop shadow
-    draw_set_alpha(0.25);
+    // Drop shadow (fainter when disabled)
+    draw_set_alpha(_enabled ? 0.25 : 0.1);
     draw_set_color(c_black);
     draw_roundrect_ext(_b.x1, _b.y1 + 4, _b.x2, _b.y2 + 4, 16, 16, false);
     draw_set_alpha(1);
 
-    // Face, lifted and lighter when hovered
-    draw_set_color(_hover ? _c_button_hi : _c_button);
+    // Face, lifted and lighter when hovered, grey when disabled
+    if (!_enabled)
+    {
+        draw_set_color(_c_bar_back);
+    }
+    else
+    {
+        draw_set_color(_hover ? _c_button_hi : _c_button);
+    }
     draw_roundrect_ext(_b.x1, _b.y1 - _lift, _b.x2, _b.y2 - _lift, 16, 16, false);
 
     // Outline, thicker and accent-coloured when hovered
-    draw_set_color(_hover ? _c_accent : _c_ink);
+    if (!_enabled)
+    {
+        draw_set_color(_c_disabled_text);
+    }
+    else
+    {
+        draw_set_color(_hover ? _c_accent : _c_ink);
+    }
     draw_roundrect_ext(_b.x1, _b.y1 - _lift, _b.x2, _b.y2 - _lift, 16, 16, true);
     if (_hover)
     {
@@ -615,7 +677,7 @@ for (var _i = 0; _i < array_length(_buttons); _i++)
         draw_roundrect_ext(_b.x1 + 2, _b.y1 - _lift + 2, _b.x2 - 2, _b.y2 - _lift - 2, 14, 14, true);
     }
 
-    draw_set_color(_c_ink);
+    draw_set_color(_enabled ? _c_ink : _c_disabled_text);
     draw_text_transformed((_b.x1 + _b.x2) / 2, (_b.y1 + _b.y2) / 2 - _lift, _b.label, 1.5, 1.5, 0);
 }
 

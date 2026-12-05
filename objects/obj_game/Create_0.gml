@@ -33,6 +33,8 @@ energy    = 75;
 feed_cost        = 2;
 feed_amount      = 20;
 free_meal_amount = 10;      // offered instead of Feed when coins < feed_cost
+free_meal_cooldown_seconds = 60;
+free_meal_cooldown_timer   = 0;     // seconds left; counts down on every screen
 pet_amount       = 10;
 rest_amount      = 20;
 
@@ -40,6 +42,10 @@ rest_amount      = 20;
 fullness_decay  = 0.25;
 happiness_decay = 0.20;
 energy_decay    = 0.15;
+
+// At 0 Fullness Mochi is starving and Happiness drops this many times faster
+is_starving = false;
+starving_happiness_multiplier = 3;
 
 // Longest time step applied in one frame, so a stall (for example while the
 // window is being dragged) cannot drain the stats in one big jump
@@ -69,10 +75,53 @@ set_reaction = function(_text, _mood, _hop)
 // ---------------------------------------------------------------------------
 // Pet animation
 // ---------------------------------------------------------------------------
-pet_mood     = "happy";     // "happy", "okay", "sad" or "sleepy"
+pet_mood     = "happy";     // "happy", "okay", "sad", "sleepy" or "hungry"
 anim_time    = 0;           // seconds, drives idle breathing and blinking
 hop_timer    = 0;           // seconds left in the current hop
 hop_duration = 0.4;
+
+// Where Mochi is drawn this frame. Step fills these in with update_pet_layout()
+// and Draw GUI uses them as-is, so Toy Catch collisions match what is drawn.
+pet_x        = 430;
+pet_scale    = 1.1;
+pet_ground   = 450 + 74 * 1.1;   // y of Mochi's feet
+pet_rx       = 90 * 1.1;         // body ellipse radii
+pet_ry       = 74 * 1.1;
+pet_cy       = 450;              // body ellipse centre
+pet_show_rug = true;
+
+update_pet_layout = function()
+{
+    pet_x        = 430;
+    pet_scale    = 1.1;
+    pet_ground   = 450 + 74 * pet_scale;
+    pet_show_rug = true;
+
+    if (game_state == "title" || game_state == "toy_ready" || game_state == "toy_results")
+    {
+        pet_x      = 1080;
+        pet_scale  = 0.9;
+        pet_ground = 540 + 74 * pet_scale;
+    }
+    else if (game_state == "toy_play")
+    {
+        pet_x        = toy_mochi_x;
+        pet_scale    = toy_mochi_scale;
+        pet_ground   = toy_ground_y;
+        pet_show_rug = false;
+    }
+
+    // Idle breathing (squash and stretch) and a hop after care actions
+    var _breathe = sin(anim_time * 2.5) * 2 * pet_scale;
+    var _hop = 0;
+    if (hop_timer > 0)
+    {
+        _hop = sin((1 - hop_timer / hop_duration) * pi) * 24 * pet_scale;
+    }
+    pet_rx = 90 * pet_scale - _breathe * 0.5;
+    pet_ry = 74 * pet_scale + _breathe;
+    pet_cy = pet_ground - pet_ry - _hop;
+};
 
 // ---------------------------------------------------------------------------
 // Toy Catch minigame: settings
@@ -121,6 +170,23 @@ toy_rewards_applied  = false;   // guards the end-of-round reward
 toy_reward_coins     = 0;
 toy_reward_happiness = 0;
 
+// True when a toy (a circle of toy_radius at _tx, _ty) overlaps Mochi's drawn
+// body ellipse with its centre at _body_x. The test point on the ellipse
+// edge is always a real point of the body, so it never counts a near miss.
+toy_hits_pet = function(_tx, _ty, _body_x)
+{
+    var _nx  = (_tx - _body_x) / pet_rx;
+    var _ny  = (_ty - pet_cy) / pet_ry;
+    var _len = sqrt(_nx * _nx + _ny * _ny);
+    if (_len <= 1)
+    {
+        return true;    // toy centre is inside the body
+    }
+    var _edge_x = _body_x + (_nx / _len) * pet_rx;
+    var _edge_y = pet_cy  + (_ny / _len) * pet_ry;
+    return point_distance(_tx, _ty, _edge_x, _edge_y) <= toy_radius;
+};
+
 // ---------------------------------------------------------------------------
 // Input
 // ---------------------------------------------------------------------------
@@ -160,3 +226,168 @@ screen_buttons = {
         { label: "Back to Mochi", action: "toy_done", x1: 510, y1: 480, x2: 750, y2: 534 }
     ]
 };
+// A button can also have "enabled: false" (set in Step); it then ignores
+// hover and clicks and is drawn greyed out.
+
+// ---------------------------------------------------------------------------
+// Heading font
+// ---------------------------------------------------------------------------
+// Large labels look blurry when the small default font is scaled up. If a
+// font asset named fnt_heading exists, headings are drawn with it at native
+// size; otherwise they fall back to the scaled default font.
+heading_font = -1;
+if (asset_get_type("fnt_heading") == asset_font)
+{
+    heading_font = asset_get_index("fnt_heading");
+}
+
+// Draw a heading with the current colour and alignment
+draw_heading = function(_x, _y, _text, _fallback_scale)
+{
+    if (heading_font != -1)
+    {
+        draw_set_font(heading_font);
+        draw_text(_x, _y, _text);
+        draw_set_font(-1);
+    }
+    else
+    {
+        draw_text_transformed(_x, _y, _text, _fallback_scale, _fallback_scale, 0);
+    }
+};
+
+// ---------------------------------------------------------------------------
+// Local save (GameMaker's normal save area for this game)
+// ---------------------------------------------------------------------------
+save_version   = 1;
+save_file_name = "pocket_companion_save.json";
+save_temp_name = "pocket_companion_save.tmp";
+has_save       = false;     // true when a valid save exists on disk
+
+autosave_interval = 10;     // seconds between saves while caring for Mochi
+autosave_timer    = autosave_interval;
+
+// Write the session to disk. Writes a temporary file first, then swaps it in,
+// so a failed write cannot leave a half-written save behind.
+save_game = function()
+{
+    var _data = {
+        version:            save_version,
+        fullness:           fullness,
+        happiness:          happiness,
+        energy:             energy,
+        coins:              coins,
+        toy_cooldown:       toy_cooldown_timer,
+        free_meal_cooldown: free_meal_cooldown_timer
+    };
+
+    var _saved = false;
+    try
+    {
+        var _json = json_stringify(_data);
+        var _buffer = buffer_create(string_byte_length(_json) + 1, buffer_fixed, 1);
+        buffer_write(_buffer, buffer_string, _json);
+        buffer_save(_buffer, save_temp_name);
+        buffer_delete(_buffer);
+
+        if (file_exists(save_temp_name))
+        {
+            if (file_exists(save_file_name))
+            {
+                file_delete(save_file_name);
+            }
+            _saved = file_rename(save_temp_name, save_file_name);
+        }
+    }
+    catch (_error)
+    {
+        show_debug_message("Pocket Companion: save failed: " + string(_error));
+    }
+
+    if (_saved)
+    {
+        has_save = true;
+    }
+    autosave_timer = autosave_interval;
+    return _saved;
+};
+
+// Read a number from loaded save data, or undefined if missing or invalid
+save_read_number = function(_data, _name, _min, _max)
+{
+    var _value = _data[$ _name];
+    if (is_undefined(_value) || !is_numeric(_value) || is_nan(_value) || is_infinity(_value))
+    {
+        return undefined;
+    }
+    return clamp(_value, _min, _max);
+};
+
+// Load the save if it is valid. Returns true on success. On any problem the
+// defaults set above stay in place, so the game is always playable.
+load_game = function()
+{
+    var _file = save_file_name;
+    if (!file_exists(_file))
+    {
+        // A save interrupted between writing and swapping leaves only the
+        // temporary file behind
+        _file = save_temp_name;
+    }
+    if (!file_exists(_file))
+    {
+        return false;
+    }
+
+    var _data = undefined;
+    try
+    {
+        var _buffer = buffer_load(_file);
+        if (buffer_exists(_buffer))
+        {
+            var _json = "";
+            if (buffer_get_size(_buffer) > 0)
+            {
+                _json = buffer_read(_buffer, buffer_string);
+            }
+            buffer_delete(_buffer);
+            _data = json_parse(_json);
+        }
+    }
+    catch (_error)
+    {
+        show_debug_message("Pocket Companion: save could not be read: " + string(_error));
+        _data = undefined;
+    }
+
+    if (!is_struct(_data))
+    {
+        return false;
+    }
+
+    var _version   = save_read_number(_data, "version", 0, 1000000);
+    var _fullness  = save_read_number(_data, "fullness", stat_min, stat_max);
+    var _happiness = save_read_number(_data, "happiness", stat_min, stat_max);
+    var _energy    = save_read_number(_data, "energy", stat_min, stat_max);
+    var _coins     = save_read_number(_data, "coins", 0, 999999);
+    var _toy_cd    = save_read_number(_data, "toy_cooldown", 0, toy_cooldown_seconds);
+    var _meal_cd   = save_read_number(_data, "free_meal_cooldown", 0, free_meal_cooldown_seconds);
+
+    if (_version != save_version || is_undefined(_fullness) || is_undefined(_happiness)
+        || is_undefined(_energy) || is_undefined(_coins) || is_undefined(_toy_cd) || is_undefined(_meal_cd))
+    {
+        show_debug_message("Pocket Companion: save is invalid, starting fresh");
+        return false;
+    }
+
+    fullness  = _fullness;
+    happiness = _happiness;
+    energy    = _energy;
+    coins     = floor(_coins);
+    toy_cooldown_timer       = _toy_cd;
+    free_meal_cooldown_timer = _meal_cd;
+    return true;
+};
+
+// Load on launch. Needs and cooldowns were frozen while the game was closed.
+has_save = load_game();

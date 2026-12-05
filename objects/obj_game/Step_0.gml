@@ -9,20 +9,33 @@ anim_time     += _dt;
 hop_timer      = max(0, hop_timer - _dt);
 reaction_timer = max(0, reaction_timer - _dt);
 
-// The Toy Catch cooldown keeps counting on every screen, menus included
-toy_cooldown_timer = max(0, toy_cooldown_timer - _dt);
+// Cooldowns keep counting on every screen, menus included, while the game
+// is open. They are saved as "seconds left", so they pause while it is closed.
+toy_cooldown_timer       = max(0, toy_cooldown_timer - _dt);
+free_meal_cooldown_timer = max(0, free_meal_cooldown_timer - _dt);
 
 // ---------------------------------------------------------------------------
-// Care button labels that depend on the current state
+// Button labels and availability that depend on the current state
 // ---------------------------------------------------------------------------
+screen_buttons.title[0].label = has_save ? "Continue" : "Play";
+
 var _care_buttons = screen_buttons.care;
-if (coins < feed_cost)
+var _feed_button = _care_buttons[0];
+if (coins >= feed_cost)
 {
-    _care_buttons[0].label = "Free Basic Meal (+" + string(free_meal_amount) + ")";
+    // Paid feeding is always available when it can be afforded
+    _feed_button.label   = "Feed (" + string(feed_cost) + " coins)";
+    _feed_button.enabled = true;
+}
+else if (free_meal_cooldown_timer > 0)
+{
+    _feed_button.label   = "Free Meal in " + string(ceil(free_meal_cooldown_timer)) + "s";
+    _feed_button.enabled = false;
 }
 else
 {
-    _care_buttons[0].label = "Feed (" + string(feed_cost) + " coins)";
+    _feed_button.label   = "Free Basic Meal (+" + string(free_meal_amount) + ")";
+    _feed_button.enabled = true;
 }
 if (toy_cooldown_timer > 0)
 {
@@ -34,7 +47,7 @@ else
 }
 
 // ---------------------------------------------------------------------------
-// Hover: find the button under the mouse (GUI coordinates)
+// Hover: find the enabled button under the mouse (GUI coordinates)
 // ---------------------------------------------------------------------------
 var _mx = device_mouse_x_to_gui(0);
 var _my = device_mouse_y_to_gui(0);
@@ -44,7 +57,7 @@ hover_action = "";
 for (var _i = 0; _i < array_length(_buttons); _i++)
 {
     var _b = _buttons[_i];
-    if (point_in_rectangle(_mx, _my, _b.x1, _b.y1, _b.x2, _b.y2))
+    if ((_b[$ "enabled"] ?? true) && point_in_rectangle(_mx, _my, _b.x1, _b.y1, _b.x2, _b.y2))
     {
         hover_action = _b.action;
         break;
@@ -56,6 +69,7 @@ for (var _i = 0; _i < array_length(_buttons); _i++)
 // ---------------------------------------------------------------------------
 var _state_before = game_state;
 var _action = "";
+var _save_now = false;
 
 if (keyboard_check_pressed(vk_escape))
 {
@@ -76,8 +90,18 @@ switch (_action)
 {
     // --- Title menu --------------------------------------------------------
     case "start":
+        // Play on a fresh install, Continue when a save was loaded. Either
+        // way the session resumes in the care room with no active minigame.
         game_state = "care";
-        set_reaction(pet_name + " wiggles happily to see you!", "happy", true);
+        if (has_save)
+        {
+            set_reaction(pet_name + " is happy you came back!", "happy", true);
+        }
+        else
+        {
+            set_reaction(pet_name + " wiggles happily to see you!", "happy", true);
+        }
+        autosave_timer = autosave_interval;
         break;
 
     case "instructions":
@@ -89,6 +113,7 @@ switch (_action)
         break;
 
     case "quit":
+        save_game();
         game_end();
         break;
 
@@ -100,30 +125,36 @@ switch (_action)
     case "feed":
         if (fullness >= stat_max)
         {
+            // No charge and no free-meal cooldown when already full
             set_reaction(pet_name + " is already full. No need to spend coins!", "okay", false);
         }
-        else if (coins < feed_cost)
-        {
-            // Free basic meal so Mochi never goes hungry for lack of coins
-            fullness = clamp(fullness + free_meal_amount, stat_min, stat_max);
-            set_reaction(pet_name + " enjoys a free basic meal. (+" + string(free_meal_amount) + " Fullness)", "happy", true);
-        }
-        else
+        else if (coins >= feed_cost)
         {
             coins   -= feed_cost;
             fullness = clamp(fullness + feed_amount, stat_min, stat_max);
             set_reaction("Nom nom! " + pet_name + " munches the snack happily.", "happy", true);
+            _save_now = true;
+        }
+        else if (free_meal_cooldown_timer <= 0)
+        {
+            // Free basic meal, then a wait before the next one
+            fullness = clamp(fullness + free_meal_amount, stat_min, stat_max);
+            free_meal_cooldown_timer = free_meal_cooldown_seconds;
+            set_reaction(pet_name + " enjoys a free basic meal. (+" + string(free_meal_amount) + " Fullness)", "happy", true);
+            _save_now = true;
         }
         break;
 
     case "pet":
         happiness = clamp(happiness + pet_amount, stat_min, stat_max);
         set_reaction(pet_name + " leans into your hand and purrs.", "happy", true);
+        _save_now = true;
         break;
 
     case "rest":
         energy = clamp(energy + rest_amount, stat_min, stat_max);
         set_reaction(pet_name + " curls up for a cozy nap. Zzz...", "sleepy", false);
+        _save_now = true;
         break;
 
     case "play":
@@ -131,8 +162,9 @@ switch (_action)
         break;
 
     case "menu":
-        // Pet state is left untouched, so it is still there after Play
+        // Pet state is kept for the session and saved to disk
         game_state = "title";
+        _save_now = true;
         break;
 
     // --- Toy Catch ---------------------------------------------------------
@@ -195,6 +227,7 @@ if (game_state == "toy_play" && _state_before == "toy_play")
     toy_time_left -= _dt;
 
     // Move Mochi with A/D or the arrow keys
+    var _prev_mochi_x = toy_mochi_x;
     var _move = (keyboard_check(ord("D")) || keyboard_check(vk_right))
               - (keyboard_check(ord("A")) || keyboard_check(vk_left));
     toy_mochi_x = clamp(toy_mochi_x + _move * toy_mochi_speed * _dt, toy_field_min, toy_field_max);
@@ -217,28 +250,54 @@ if (game_state == "toy_play" && _state_before == "toy_play")
         toy_spawn_timer = _easy ? toy_easy_interval : lerp(toy_interval_start, toy_interval_end, _progress);
     }
 
-    // Move toys; a toy is caught when it crosses the top of Mochi's body
-    // this frame while above Mochi (checked as a crossing, so a long frame
-    // cannot skip over the catch line)
-    var _catch_line = toy_ground_y - 2 * 74 * toy_mochi_scale;
-    var _catch_half = 90 * toy_mochi_scale + toy_radius * 0.5;
+    // Mochi's body as it is drawn this frame (position, scale, breathing, hop)
+    update_pet_layout();
+
+    // Move toys. A toy is caught as soon as it overlaps Mochi's body at any
+    // height, and is a miss once it reaches the floor. The movement is split
+    // into small sub-steps (toy and Mochi together) so a long frame cannot
+    // skip past an overlap. A caught toy is removed at once, so it counts once.
+    var _substep_size = toy_radius * 0.5;
+    var _mochi_move   = abs(toy_mochi_x - _prev_mochi_x);
     for (var _t = array_length(toys) - 1; _t >= 0; _t--)
     {
-        var _toy = toys[_t];
-        var _prev_bottom = _toy.ty + toy_radius;
-        _toy.ty   += _toy.speed * _dt;
-        _toy.spin += 120 * _dt;
-        var _bottom = _toy.ty + toy_radius;
+        var _toy     = toys[_t];
+        var _start_y = _toy.ty;
+        var _fall    = _toy.speed * _dt;
+        var _steps   = max(1, ceil(max(_fall, _mochi_move) / _substep_size));
+        var _result  = "falling";
 
-        if (_prev_bottom < _catch_line && _bottom >= _catch_line && abs(_toy.tx - toy_mochi_x) <= _catch_half)
+        for (var _sub = 1; _sub <= _steps; _sub++)
+        {
+            var _f      = _sub / _steps;
+            var _sub_y  = _start_y + _fall * _f;
+            var _body_x = lerp(_prev_mochi_x, toy_mochi_x, _f);
+            if (toy_hits_pet(_toy.tx, _sub_y, _body_x))
+            {
+                _result = "caught";
+                break;
+            }
+            if (_sub_y + toy_radius >= toy_ground_y)
+            {
+                _result = "missed";
+                break;
+            }
+        }
+
+        if (_result == "caught")
         {
             toy_score += 1;
             hop_timer = hop_duration;
             array_delete(toys, _t, 1);
         }
-        else if (_toy.ty - toy_radius > gui_height)
+        else if (_result == "missed")
         {
             array_delete(toys, _t, 1);
+        }
+        else
+        {
+            _toy.ty    = _start_y + _fall;
+            _toy.spin += 120 * _dt;
         }
     }
 
@@ -261,6 +320,7 @@ if (game_state == "toy_play" && _state_before == "toy_play")
                 toy_reward_happiness = happiness - _happiness_before;
                 coins += toy_reward_coins;
                 toy_cooldown_timer = toy_cooldown_seconds;
+                _save_now = true;
             }
         }
     }
@@ -272,9 +332,29 @@ if (game_state == "toy_play" && _state_before == "toy_play")
 // ---------------------------------------------------------------------------
 if (game_state == "care")
 {
-    fullness  = clamp(fullness  - fullness_decay  * _dt, stat_min, stat_max);
-    happiness = clamp(happiness - happiness_decay * _dt, stat_min, stat_max);
-    energy    = clamp(energy    - energy_decay    * _dt, stat_min, stat_max);
+    var _happiness_rate = happiness_decay;
+    if (fullness <= 0)
+    {
+        _happiness_rate *= starving_happiness_multiplier;
+    }
+    fullness  = clamp(fullness  - fullness_decay * _dt, stat_min, stat_max);
+    happiness = clamp(happiness - _happiness_rate * _dt, stat_min, stat_max);
+    energy    = clamp(energy    - energy_decay   * _dt, stat_min, stat_max);
+
+    // Periodic save so closing the window loses at most a few seconds
+    autosave_timer -= _dt;
+    if (autosave_timer <= 0)
+    {
+        _save_now = true;
+    }
+}
+
+// Critical hunger: any feeding raises Fullness above 0 and clears it
+is_starving = (fullness <= 0);
+
+if (_save_now)
+{
+    save_game();
 }
 
 // ---------------------------------------------------------------------------
@@ -286,6 +366,10 @@ var _average = (fullness + happiness + energy) / 3;
 if (game_state == "toy_ready" || game_state == "toy_play" || game_state == "toy_results")
 {
     pet_mood = "happy";
+}
+else if (is_starving)
+{
+    pet_mood = "hungry";
 }
 else if (reaction_timer > 0)
 {
@@ -308,7 +392,11 @@ else
     pet_mood = "okay";
 }
 
-if (fullness < 30)
+if (is_starving)
+{
+    idle_text = pet_name + " is starving! Feed " + pet_name + " right away.";
+}
+else if (fullness < 30)
 {
     idle_text = pet_name + "'s tummy is rumbling... a snack would help.";
 }
@@ -328,6 +416,11 @@ else
 {
     idle_text = pet_name + " is doing okay. A little care would be nice.";
 }
+
+// ---------------------------------------------------------------------------
+// Mochi's drawn position for this frame (used by Draw GUI)
+// ---------------------------------------------------------------------------
+update_pet_layout();
 
 // ---------------------------------------------------------------------------
 // Hand cursor over buttons (only changed when needed)
