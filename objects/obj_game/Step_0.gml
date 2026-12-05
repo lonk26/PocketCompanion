@@ -71,6 +71,12 @@ var _state_before = game_state;
 var _action = "";
 var _save_now = false;
 
+// The one-time Adult celebration shows on the care screen until dismissed
+// (also right after Continue, if the save reached Adult but was not dismissed)
+celebration_open = (game_state == "care"
+    && growth_stage_index(growth_seconds) == 2
+    && !adult_celebration_dismissed);
+
 // While the Test Stats panel is open it takes all input, so nothing clicks
 // through to the care controls underneath
 var _modal = (debug_mode && debug_panel_open);
@@ -79,9 +85,11 @@ if (_modal)
 {
     hover_action = "";
     debug_hover_index = -1;
-    for (var _d = 0; _d < array_length(debug_buttons); _d++)
+    // The reset confirmation replaces the sliders and buttons while it shows
+    var _dbg_list = debug_reset_confirm ? debug_confirm_buttons : debug_buttons;
+    for (var _d = 0; _d < array_length(_dbg_list); _d++)
     {
-        var _db = debug_buttons[_d];
+        var _db = _dbg_list[_d];
         if (point_in_rectangle(_mx, _my, _db.x1, _db.y1, _db.x2, _db.y2))
         {
             debug_hover_index = _d;
@@ -90,7 +98,7 @@ if (_modal)
     }
 
     var _over_track = -1;
-    for (var _row = 0; _row < 3; _row++)
+    for (var _row = 0; _row < 3 && !debug_reset_confirm; _row++)
     {
         var _track_y = debug_label_y[_row] + 40;
         if (point_in_rectangle(_mx, _my, debug_track_x1 - 12, _track_y - 16, debug_track_x2 + 12, _track_y + 16))
@@ -101,15 +109,23 @@ if (_modal)
 
     if (keyboard_check_pressed(vk_escape))
     {
-        // Same as Cancel
-        debug_panel_open = false;
-        debug_drag_row = -1;
+        if (debug_reset_confirm)
+        {
+            // Same as Keep Save: back to the sliders
+            debug_reset_confirm = false;
+        }
+        else
+        {
+            // Same as Cancel
+            debug_panel_open = false;
+            debug_drag_row = -1;
+        }
     }
     else if (mouse_check_button_pressed(mb_left))
     {
         if (debug_hover_index >= 0)
         {
-            var _pressed = debug_buttons[debug_hover_index];
+            var _pressed = _dbg_list[debug_hover_index];
             switch (_pressed.action)
             {
                 case "dbg_minus":
@@ -135,6 +151,38 @@ if (_modal)
                     // Discard the working copy; real stats are untouched
                     debug_panel_open = false;
                     debug_drag_row = -1;
+                    break;
+
+                case "dbg_reset":
+                    // Ask first; nothing changes until Yes, Reset
+                    if (debug_mode)
+                    {
+                        debug_reset_confirm = true;
+                        debug_drag_row = -1;
+                    }
+                    break;
+
+                case "dbg_reset_no":
+                    debug_reset_confirm = false;
+                    break;
+
+                case "dbg_reset_yes":
+                    // Debug runs only, and only ever the debug save file:
+                    // save_game() writes pocket_companion_save_debug.tmp and
+                    // swaps it in as pocket_companion_save_debug.json, so the
+                    // old Adult state is replaced on disk right away.
+                    debug_reset_confirm = false;
+                    if (debug_mode && save_file_name == "pocket_companion_save_debug.json"
+                        && save_temp_name == "pocket_companion_save_debug.tmp")
+                    {
+                        new_game_state();
+                        debug_values = [start_stat, start_stat, start_stat];
+                        debug_panel_open = false;
+                        debug_drag_row = -1;
+                        save_game();
+                        set_reaction("Debug save reset. " + pet_name + " is a Baby again!", "happy", true);
+                        show_debug_message("Pocket Companion: debug save reset to a new game");
+                    }
                     break;
             }
         }
@@ -162,6 +210,32 @@ if (_modal)
     if (debug_panel_open && (debug_hover_index >= 0 || _over_track >= 0 || debug_drag_row >= 0))
     {
         hover_action = "debug_panel";
+    }
+}
+else if (celebration_open)
+{
+    // The celebration also takes all input; only Keep Playing works
+    hover_action = "";
+    celebration_hover_index = -1;
+    for (var _c = 0; _c < array_length(celebration_buttons); _c++)
+    {
+        var _cb = celebration_buttons[_c];
+        if (point_in_rectangle(_mx, _my, _cb.x1, _cb.y1, _cb.x2, _cb.y2))
+        {
+            celebration_hover_index = _c;
+            hover_action = "celebration";   // hand cursor
+            break;
+        }
+    }
+
+    if (celebration_hover_index >= 0 && mouse_check_button_pressed(mb_left)
+        && celebration_buttons[celebration_hover_index].action == "grow_dismiss")
+    {
+        adult_celebration_dismissed = true;
+        celebration_open = false;
+        hover_action = "";
+        set_reaction(pet_name + " is all grown up and ready for more fun!", "happy", true);
+        _save_now = true;
     }
 }
 else
@@ -262,6 +336,7 @@ switch (_action)
         if (debug_mode)
         {
             debug_panel_open = true;
+            debug_reset_confirm = false;
             debug_values = [round(fullness), round(happiness), round(energy)];
             debug_drag_row = -1;
             debug_hover_index = -1;
@@ -455,9 +530,11 @@ if (game_state == "toy_play" && _state_before == "toy_play")
 
 // ---------------------------------------------------------------------------
 // Gentle stat decline, only while the care screen is open
-// (paused on the menus, during Toy Catch and while Test Stats is open)
+// (paused on the menus, during Toy Catch, while Test Stats is open and during
+// the Adult celebration)
 // ---------------------------------------------------------------------------
-if (game_state == "care" && !debug_panel_open)
+var _care_running = (game_state == "care" && !debug_panel_open && !celebration_open);
+if (_care_running)
 {
     var _happiness_rate = happiness_decay;
     if (fullness <= 0)
@@ -476,6 +553,54 @@ if (game_state == "care" && !debug_panel_open)
     }
 }
 
+// ---------------------------------------------------------------------------
+// Growth: qualifying care time counts only while the care screen is running
+// and every need is at least growth_min_stat. Low needs pause growth (nothing
+// is taken away) and name the lowest need for the care panel.
+// ---------------------------------------------------------------------------
+growth_blocked_need = "";
+var _stage_before = growth_stage_index(growth_seconds);
+if (_care_running && _stage_before < 2)
+{
+    var _need_names  = ["Fullness", "Happiness", "Energy"];
+    var _need_values = [fullness, happiness, energy];
+    var _low = -1;
+    for (var _k = 0; _k < 3; _k++)
+    {
+        if (_need_values[_k] < growth_min_stat && (_low == -1 || _need_values[_k] < _need_values[_low]))
+        {
+            _low = _k;
+        }
+    }
+
+    if (_low >= 0)
+    {
+        growth_blocked_need = _need_names[_low];
+    }
+    else
+    {
+        growth_seconds = min(growth_seconds + _dt, growth_adult_seconds);
+    }
+
+    var _stage_after = growth_stage_index(growth_seconds);
+    if (_stage_after != _stage_before)
+    {
+        _save_now = true;
+        hop_timer = hop_duration;
+        if (_stage_after == 1)
+        {
+            set_reaction(pet_name + " grew into a Juvenile! Keep caring to help " + pet_name + " grow up.", "happy", false);
+            reaction_timer = 4;
+        }
+        else
+        {
+            // Adult: the one-time celebration opens from the next frame
+            celebration_open = !adult_celebration_dismissed;
+        }
+    }
+}
+pet_stage = growth_stage_names[growth_stage_index(growth_seconds)];
+
 // Critical hunger: any feeding raises Fullness above 0 and clears it
 is_starving = (fullness <= 0);
 
@@ -490,7 +615,7 @@ if (_save_now)
 var _lowest  = min(fullness, happiness, energy);
 var _average = (fullness + happiness + energy) / 3;
 
-if (game_state == "toy_ready" || game_state == "toy_play" || game_state == "toy_results")
+if (game_state == "toy_ready" || game_state == "toy_play" || game_state == "toy_results" || celebration_open)
 {
     pet_mood = "happy";
 }

@@ -20,14 +20,52 @@ game_state = "title";
 // Pet state (kept for the whole session, including trips to the title menu)
 // ---------------------------------------------------------------------------
 pet_name  = "Mochi";
-pet_stage = "Baby";
-coins     = 20;
+pet_stage = "Baby";         // derived from growth_seconds in Step
+
+// ---------------------------------------------------------------------------
+// Growth: Baby -> Juvenile -> Adult
+// ---------------------------------------------------------------------------
+// Qualifying care time only counts on the care screen while every need is at
+// least growth_min_stat. Low needs pause growth; nothing is ever taken away.
+growth_seconds          = 0;        // saved
+growth_juvenile_seconds = 30;
+growth_adult_seconds    = 75;
+growth_min_stat         = 30;
+growth_blocked_need     = "";       // lowest need below the minimum, or ""
+growth_stage_names      = ["Baby", "Juvenile", "Adult"];
+growth_stage_size       = [1, 1.08, 1.16];   // drawing size outside Toy Catch
+
+adult_celebration_dismissed = false;   // saved; the celebration shows once
+celebration_open            = false;   // set in Step while it is showing
+celebration_hover_index     = -1;
+celebration_buttons = [
+    { label: "Keep Playing", action: "grow_dismiss", x1: 520, y1: 440, x2: 760, y2: 494 }
+];
+
+// Stage index (0, 1 or 2) for a given amount of growth time
+growth_stage_index = function(_seconds)
+{
+    if (_seconds >= growth_adult_seconds)
+    {
+        return 2;
+    }
+    if (_seconds >= growth_juvenile_seconds)
+    {
+        return 1;
+    }
+    return 0;
+};
+// Starting values for a new game (also used by Reset Debug Save)
+start_coins = 20;
+start_stat  = 75;
+
+coins     = start_coins;
 
 stat_min  = 0;
 stat_max  = 100;
-fullness  = 75;
-happiness = 75;
-energy    = 75;
+fullness  = start_stat;
+happiness = start_stat;
+energy    = start_stat;
 
 // Care action values
 feed_cost        = 2;
@@ -109,6 +147,14 @@ update_pet_layout = function()
         pet_scale    = toy_mochi_scale;
         pet_ground   = toy_ground_y;
         pet_show_rug = false;
+    }
+
+    // Older stages are drawn a little bigger, with the feet staying on the
+    // same ground line. Toy Catch keeps its original size so its difficulty
+    // does not change; its hit area still follows whatever is drawn.
+    if (game_state != "toy_play")
+    {
+        pet_scale *= growth_stage_size[growth_stage_index(growth_seconds)];
     }
 
     // Idle breathing (squash and stretch) and a hop after care actions
@@ -264,6 +310,22 @@ for (var _r = 0; _r < 3; _r++)
 array_push(debug_buttons, { label: "Apply",  action: "dbg_apply",  row: -1, x1: 430, y1: 474, x2: 620, y2: 524 });
 array_push(debug_buttons, { label: "Cancel", action: "dbg_cancel", row: -1, x1: 660, y1: 474, x2: 850, y2: 524 });
 
+// Reset Debug Save: only added in debug runs. It opens a confirmation view
+// inside the panel; the confirm buttons sit above the Reset button, so a
+// double click on Reset cannot confirm by accident.
+debug_reset_confirm = false;
+debug_confirm_buttons = [];
+if (debug_mode)
+{
+    debug_panel.y2 = 610;
+    array_push(debug_buttons,
+        { label: "Reset Debug Save", action: "dbg_reset", row: -1, danger: true, x1: 430, y1: 540, x2: 850, y2: 590 });
+    debug_confirm_buttons = [
+        { label: "Yes, Reset", action: "dbg_reset_yes", row: -1, danger: true, x1: 430, y1: 474, x2: 620, y2: 524 },
+        { label: "Keep Save",  action: "dbg_reset_no",  row: -1, x1: 660, y1: 474, x2: 850, y2: 524 }
+    ];
+}
+
 // ---------------------------------------------------------------------------
 // Heading font
 // ---------------------------------------------------------------------------
@@ -291,7 +353,7 @@ draw_heading = function(_x, _y, _text, _fallback_scale)
 // ---------------------------------------------------------------------------
 // Local save (GameMaker's normal save area for this game)
 // ---------------------------------------------------------------------------
-save_version   = 1;
+save_version   = 2;         // 2 adds growth; version 1 saves still load
 save_file_name = "pocket_companion_save.json";
 save_temp_name = "pocket_companion_save.tmp";
 if (debug_mode)
@@ -317,7 +379,9 @@ save_game = function()
         energy:             energy,
         coins:              coins,
         toy_cooldown:       toy_cooldown_timer,
-        free_meal_cooldown: free_meal_cooldown_timer
+        free_meal_cooldown: free_meal_cooldown_timer,
+        growth_seconds:     growth_seconds,
+        adult_celebration_dismissed: adult_celebration_dismissed
     };
 
     var _saved = false;
@@ -412,7 +476,13 @@ load_game = function()
     var _toy_cd    = save_read_number(_data, "toy_cooldown", 0, toy_cooldown_seconds);
     var _meal_cd   = save_read_number(_data, "free_meal_cooldown", 0, free_meal_cooldown_seconds);
 
-    if (_version != save_version || is_undefined(_fullness) || is_undefined(_happiness)
+    // Optional growth fields: older saves (version 1) do not have them, so a
+    // missing or unreadable value means Baby with no growth and no celebration
+    var _growth    = save_read_number(_data, "growth_seconds", 0, growth_adult_seconds);
+    var _dismissed = save_read_number(_data, "adult_celebration_dismissed", 0, 1);
+
+    if (is_undefined(_version) || (_version != 1 && _version != save_version)
+        || is_undefined(_fullness) || is_undefined(_happiness)
         || is_undefined(_energy) || is_undefined(_coins) || is_undefined(_toy_cd) || is_undefined(_meal_cd))
     {
         show_debug_message("Pocket Companion: save is invalid, starting fresh");
@@ -425,8 +495,35 @@ load_game = function()
     coins     = floor(_coins);
     toy_cooldown_timer       = _toy_cd;
     free_meal_cooldown_timer = _meal_cd;
+    growth_seconds              = is_undefined(_growth) ? 0 : _growth;
+    adult_celebration_dismissed = !is_undefined(_dismissed) && (_dismissed >= 0.5);
+    pet_stage = growth_stage_names[growth_stage_index(growth_seconds)];
     return true;
 };
 
-// Load on launch. Needs and cooldowns were frozen while the game was closed.
+// Fresh-game state: Baby with no growth, starting needs and coins, no
+// cooldowns, and the Adult celebration not yet seen. Used on launch before
+// loading, and by Reset Debug Save.
+new_game_state = function()
+{
+    coins     = start_coins;
+    fullness  = start_stat;
+    happiness = start_stat;
+    energy    = start_stat;
+    toy_cooldown_timer       = 0;
+    free_meal_cooldown_timer = 0;
+    growth_seconds              = 0;
+    growth_blocked_need         = "";
+    adult_celebration_dismissed = false;
+    celebration_open            = false;
+    pet_stage   = growth_stage_names[0];
+    is_starving = false;
+    reaction_text  = "";
+    reaction_timer = 0;
+    hop_timer      = 0;
+    autosave_timer = autosave_interval;
+};
+
+// Load on launch. Needs, cooldowns and growth were frozen while closed.
+new_game_state();
 has_save = load_game();

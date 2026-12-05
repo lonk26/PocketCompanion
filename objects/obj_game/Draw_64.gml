@@ -199,6 +199,35 @@ if (game_state != "instructions" && game_state != "credits")
     draw_ellipse(_px + 44 * _s, _cy + 2 * _s, _px + 66 * _s, _cy + 14 * _s, false);
     draw_set_alpha(1);
 
+    // Stage accessory: Juvenile wears a bow, Adult wears a scarf with a tag
+    var _stage_i = growth_stage_index(growth_seconds);
+    if (_stage_i == 1)
+    {
+        var _bow_x = _px;
+        var _bow_y = _cy - _ry + 8 * _s;
+        draw_set_color(_c_heart);
+        draw_triangle(_bow_x, _bow_y, _bow_x - 17 * _s, _bow_y - 10 * _s, _bow_x - 17 * _s, _bow_y + 10 * _s, false);
+        draw_triangle(_bow_x, _bow_y, _bow_x + 17 * _s, _bow_y - 10 * _s, _bow_x + 17 * _s, _bow_y + 10 * _s, false);
+        draw_set_color(_c_happiness);
+        draw_circle(_bow_x, _bow_y, 5 * _s, false);
+    }
+    else if (_stage_i == 2)
+    {
+        // The band's corners sit on the body outline, so it never sticks out
+        var _top_y = _cy + 0.38 * _ry;
+        var _bot_y = _cy + 0.54 * _ry;
+        var _top_w = _rx * 0.925;
+        var _bot_w = _rx * 0.842;
+        draw_set_color(_c_energy);
+        draw_triangle(_px - _top_w, _top_y, _px + _top_w, _top_y, _px + _bot_w, _bot_y, false);
+        draw_triangle(_px - _top_w, _top_y, _px + _bot_w, _bot_y, _px - _bot_w, _bot_y, false);
+        draw_triangle(_px + 0.5 * _rx, _bot_y, _px + 0.75 * _rx, _bot_y, _px + 0.62 * _rx, _bot_y + 16 * _s, false);
+        draw_set_color(_c_coin);
+        draw_circle(_px, (_top_y + _bot_y) / 2 + 3 * _s, 6 * _s, false);
+        draw_set_color(_c_ink);
+        draw_circle(_px, (_top_y + _bot_y) / 2 + 3 * _s, 6 * _s, true);
+    }
+
     // Eyes: closed when sleepy or blinking, round otherwise
     var _eye_y = _cy - 12 * _s;
     var _blink = (anim_time mod 4) < 0.12;
@@ -352,7 +381,9 @@ switch (game_state)
                 " Happiness each (up to " + string(toy_coin_cap) + " coins and " + string(toy_happiness_cap) +
                 " Happiness). After a rewarded round, Play is practice only for " + string(toy_cooldown_seconds) +
                 " seconds. Esc leaves a round with no rewards.\n\n" +
-                "Needs go down only on the care screen.";
+                "Grow: on the care screen, keep every need at " + string(growth_min_stat) + " or more and " + pet_name +
+                " grows from Baby to Juvenile (" + string(growth_juvenile_seconds) + "s) to Adult (" +
+                string(growth_adult_seconds) + "s). Needs go down only on the care screen.";
             draw_text_ext_transformed(290, 160, _instructions, 20, 700 / 1.15, 1.15, 1.15, 0);
         }
         else
@@ -390,6 +421,60 @@ switch (game_state)
         draw_circle(900, 136, 9, true);
         draw_text_transformed(916, 126, "Coins: " + string(coins), 1.3, 1.3, 0);
 
+        // Growth progress toward the next stage, and why it is paused
+        var _grow_stage = growth_stage_index(growth_seconds);
+        var _grow_fraction = 1;
+        if (_grow_stage == 0)
+        {
+            _grow_fraction = growth_seconds / growth_juvenile_seconds;
+        }
+        else if (_grow_stage == 1)
+        {
+            _grow_fraction = (growth_seconds - growth_juvenile_seconds) / (growth_adult_seconds - growth_juvenile_seconds);
+        }
+        _grow_fraction = clamp(_grow_fraction, 0, 1);
+
+        var _gx1 = 1070;
+        var _gx2 = 1220;
+        draw_set_color(_c_bar_back);
+        draw_rectangle(_gx1, 103, _gx2, 115, false);
+        if (_grow_fraction > 0)
+        {
+            draw_set_color((_grow_stage == 2) ? _c_coin : _c_leaf);
+            draw_rectangle(_gx1, 103, _gx1 + (_gx2 - _gx1) * _grow_fraction, 115, false);
+        }
+        draw_set_color(_c_ink);
+        draw_rectangle(_gx1, 103, _gx2, 115, true);
+
+        // Growth status gets its own line under the coins, above the stat bars.
+        // When growth is paused, tell the player which care action fixes it.
+        var _grow_status = "Growing...";
+        var _grow_color = _c_leaf_dark;
+        if (_grow_stage == 2)
+        {
+            _grow_status = "Fully grown!";
+        }
+        else if (growth_blocked_need != "")
+        {
+            var _grow_action = "Feed " + pet_name;
+            if (growth_blocked_need == "Happiness")
+            {
+                _grow_action = "Pet " + pet_name;
+            }
+            else if (growth_blocked_need == "Energy")
+            {
+                _grow_action = "Let " + pet_name + " rest";
+            }
+            _grow_status = "Growth paused: " + _grow_action;
+            _grow_color = _c_accent;
+        }
+        // Shrink only if a message would run past the panel's content width
+        var _grow_scale = min(1.1, (_gx2 - 890) / max(1, string_width(_grow_status)));
+        draw_set_halign(fa_left);
+        draw_set_color(_grow_color);
+        draw_text_transformed(890, 154, _grow_status, _grow_scale, _grow_scale, 0);
+        draw_set_color(_c_ink);
+
         // Stat bars
         var _bar_names  = ["Fullness", "Happiness", "Energy"];
         var _bar_values = [fullness, happiness, energy];
@@ -398,7 +483,7 @@ switch (game_state)
         var _bar_x2 = 1220;
         for (var _n = 0; _n < 3; _n++)
         {
-            var _label_y = 170 + _n * 62;
+            var _label_y = 184 + _n * 62;
             var _bar_y1  = _label_y + 22;
             var _bar_y2  = _bar_y1 + 22;
             var _value   = _bar_values[_n];
@@ -743,6 +828,66 @@ for (var _i = 0; _i < array_length(_buttons); _i++)
 }
 
 // ---------------------------------------------------------------------------
+// One-time Adult celebration
+// ---------------------------------------------------------------------------
+if (celebration_open)
+{
+    draw_set_alpha(0.4);
+    draw_set_color(c_black);
+    draw_rectangle(0, 0, gui_width, gui_height, false);
+    draw_set_alpha(1);
+
+    draw_set_color(_c_panel);
+    draw_roundrect_ext(340, 170, 940, 530, 24, 24, false);
+    draw_set_color(_c_ink);
+    draw_roundrect_ext(340, 170, 940, 530, 24, 24, true);
+
+    // Confetti drifting down inside the panel
+    var _confetti_colors = [_c_coin, _c_happiness, _c_energy, _c_leaf, _c_fullness];
+    for (var _q = 0; _q < 24; _q++)
+    {
+        var _qx = 365 + ((_q * 97) mod 550);
+        var _qy = 185 + ((_q * 53 + anim_time * 50) mod 330);
+        draw_set_color(_confetti_colors[_q mod 5]);
+        draw_circle(_qx, _qy, 4, false);
+    }
+
+    draw_set_halign(fa_center);
+    draw_set_valign(fa_middle);
+    draw_set_color(_c_ink);
+    draw_heading(640, 230, pet_name + " grew up!", 3);
+
+    draw_set_valign(fa_top);
+    var _celebrate_text =
+        "Thanks to your care, " + pet_name + " is now an Adult.\n" +
+        "Keep feeding, petting and playing Toy Catch together!";
+    draw_text_ext_transformed(640, 290, _celebrate_text, 22, 520 / 1.2, 1.2, 1.2, 0);
+
+    // Keep Playing button
+    draw_set_valign(fa_middle);
+    for (var _cel = 0; _cel < array_length(celebration_buttons); _cel++)
+    {
+        var _cb = celebration_buttons[_cel];
+        var _cb_hover = (_cel == celebration_hover_index);
+        var _cb_lift = _cb_hover ? 3 : 0;
+        draw_set_alpha(0.25);
+        draw_set_color(c_black);
+        draw_roundrect_ext(_cb.x1, _cb.y1 + 4, _cb.x2, _cb.y2 + 4, 16, 16, false);
+        draw_set_alpha(1);
+        draw_set_color(_cb_hover ? _c_button_hi : _c_button);
+        draw_roundrect_ext(_cb.x1, _cb.y1 - _cb_lift, _cb.x2, _cb.y2 - _cb_lift, 16, 16, false);
+        draw_set_color(_cb_hover ? _c_accent : _c_ink);
+        draw_roundrect_ext(_cb.x1, _cb.y1 - _cb_lift, _cb.x2, _cb.y2 - _cb_lift, 16, 16, true);
+        if (_cb_hover)
+        {
+            draw_roundrect_ext(_cb.x1 + 1, _cb.y1 - _cb_lift + 1, _cb.x2 - 1, _cb.y2 - _cb_lift - 1, 15, 15, true);
+        }
+        draw_set_color(_c_ink);
+        draw_text_transformed((_cb.x1 + _cb.x2) / 2, (_cb.y1 + _cb.y2) / 2 - _cb_lift, _cb.label, 1.5, 1.5, 0);
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Test Stats panel (debug runs only), drawn over everything
 // ---------------------------------------------------------------------------
 if (debug_mode && debug_panel_open)
@@ -761,10 +906,22 @@ if (debug_mode && debug_panel_open)
 
     draw_set_halign(fa_center);
     draw_set_valign(fa_middle);
-    draw_heading((_dp.x1 + _dp.x2) / 2, _dp.y1 + 38, "Test Stats", 2.5);
+    draw_heading((_dp.x1 + _dp.x2) / 2, _dp.y1 + 38, debug_reset_confirm ? "Reset Debug Save?" : "Test Stats", 2.5);
+
+    if (debug_reset_confirm)
+    {
+        // Confirmation view in place of the sliders
+        draw_set_color(_c_ink);
+        draw_set_valign(fa_top);
+        var _reset_text =
+            pet_name + " goes back to a Baby with no growth, " + string(start_coins) + " coins, every need at "
+            + string(start_stat) + " and no cooldowns. The Adult celebration can show again.\n\n"
+            + "Only the debug save is changed. The normal save is not touched.";
+        draw_text_ext_transformed((_dp.x1 + _dp.x2) / 2, 250, _reset_text, 22, 420 / 1.2, 1.2, 1.2, 0);
+    }
 
     var _dbg_colors = [_c_fullness, _c_happiness, _c_energy];
-    for (var _row = 0; _row < 3; _row++)
+    for (var _row = 0; _row < 3 && !debug_reset_confirm; _row++)
     {
         var _dbg_value   = debug_values[_row];
         var _dbg_label_y = debug_label_y[_row];
@@ -795,12 +952,13 @@ if (debug_mode && debug_panel_open)
         draw_circle(_knob_x, _dbg_track_y, 12, true);
     }
 
-    // -, +, Apply and Cancel buttons
+    // -, +, Apply, Cancel and Reset Debug Save buttons, or the confirm buttons
     draw_set_halign(fa_center);
     draw_set_valign(fa_middle);
-    for (var _d = 0; _d < array_length(debug_buttons); _d++)
+    var _dbg_draw_list = debug_reset_confirm ? debug_confirm_buttons : debug_buttons;
+    for (var _d = 0; _d < array_length(_dbg_draw_list); _d++)
     {
-        var _db = debug_buttons[_d];
+        var _db = _dbg_draw_list[_d];
         var _db_hover = (_d == debug_hover_index);
         draw_set_color(_db_hover ? _c_button_hi : _c_button);
         draw_roundrect_ext(_db.x1, _db.y1, _db.x2, _db.y2, 12, 12, false);
@@ -810,7 +968,8 @@ if (debug_mode && debug_panel_open)
         {
             draw_roundrect_ext(_db.x1 + 1, _db.y1 + 1, _db.x2 - 1, _db.y2 - 1, 11, 11, true);
         }
-        draw_set_color(_c_ink);
+        // Reset actions are labelled in the warning colour
+        draw_set_color((_db[$ "danger"] ?? false) ? _c_accent : _c_ink);
         draw_text_transformed((_db.x1 + _db.x2) / 2, (_db.y1 + _db.y2) / 2, _db.label, 1.5, 1.5, 0);
     }
 }
