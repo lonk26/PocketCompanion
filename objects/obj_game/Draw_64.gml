@@ -223,7 +223,7 @@ if (game_state != "instructions" && game_state != "credits" && game_state != "pr
     draw_set_alpha(1);
 
     // Stage accessory: Juvenile wears a bow, Adult wears a scarf with a tag
-    var _stage_i = growth_stage_index(growth_seconds);
+    var _stage_i = growth_stage;
     if (_stage_i == 1)
     {
         var _bow_x = _px;
@@ -494,7 +494,7 @@ switch (game_state)
                 food_free_name + " (free under " + string(feed_cost) + " coins, +" + string(free_meal_amount) + ", " +
                 string(free_meal_cooldown_seconds) + "s wait).\n" +
                 "The button beside Feed opens the Food Menu with bigger meals.\n" +
-                "Pet: +" + string(pet_amount) + " Happiness. Rest: +" + string(rest_amount) + " Energy. " +
+                "Pet: +" + string(pet_amount) + " Happiness. Rest: +" + string(rest_amount) + " Energy and a " + string(rest_nap_seconds) + "s nap. " +
                 "Paid food, Pet and Rest each need a " + string(care_cooldown_seconds) + "-second break.\n" +
                 "At 0 Fullness " + pet_name + " is starving and loses Happiness faster. Any meal fixes it.\n\n" +
                 "Play: Toy Catch (" + string(toy_games[0].energy) + " Energy, A/D) pays +" + string(toy_coins_per_toy) +
@@ -507,7 +507,7 @@ switch (game_state)
                 string(toy_cooldown_seconds) + "s in both. Esc: no rewards.\n\n" +
                 "Grow: on the care screen, keep every need at " + string(growth_min_stat) + " or more and " + pet_name +
                 " grows from Baby to Juvenile (" + string(growth_juvenile_seconds) + "s) to Adult (" +
-                string(growth_adult_seconds) + "s). Needs go down only on the care screen.";
+                string(growth_adult_seconds) + "s, plus all 5 Growth Goals). Needs go down only on the care screen.";
             draw_text_ext_transformed(290, 160, _instructions, 20, 700 / 1.15, 1.15, 1.15, 0);
         }
         else
@@ -516,7 +516,7 @@ switch (game_state)
             var _credits =
                 "Pocket Companion\n" +
                 "A university capstone project\n\n" +
-                "Design & Programming: [Your Name]\n\n" +
+                "Design & Programming: Long Duong (Billy)\n\n" +
                 "Art: simple shapes drawn with GameMaker's built-in functions\n" +
                 "Fonts: Comic Sans MS (headings), GameMaker default font (text)\n" +
                 "Music and sound effects: original, synthesized for Pocket Companion\n\n" +
@@ -547,7 +547,7 @@ switch (game_state)
         draw_text_transformed(916, 126, "Coins: " + string(coins), 1.3, 1.3, 0);
 
         // Growth progress toward the next stage, and why it is paused
-        var _grow_stage = growth_stage_index(growth_seconds);
+        var _grow_stage = growth_stage;
         var _grow_fraction = 1;
         if (_grow_stage == 0)
         {
@@ -578,6 +578,12 @@ switch (game_state)
         if (_grow_stage == 2)
         {
             _grow_status = "Fully grown!";
+        }
+        else if (_grow_stage == 1 && growth_seconds >= growth_adult_seconds && !goals_all_done())
+        {
+            // Growth bar is full; Adult also needs every Growth Goal
+            _grow_status = "Finish Growth Goals to reach Adult";
+            _grow_color = _c_accent;
         }
         else if (growth_blocked_need != "")
         {
@@ -649,6 +655,11 @@ switch (game_state)
         draw_roundrect_ext(40, 610, 820, 690, 20, 20, true);
 
         var _message = (reaction_timer > 0) ? reaction_text : idle_text;
+        if (rest_nap_timer > 0)
+        {
+            // One countdown for the whole nap (the font has no middle dot)
+            _message = pet_name + " is resting - " + string(ceil(rest_nap_timer)) + "s";
+        }
         draw_set_halign(fa_left);
         draw_set_valign(fa_middle);
         draw_text_ext_transformed(64, 650, _message, 20, (820 - 64 - 24) / 1.3, 1.3, 1.3, 0);
@@ -1375,6 +1386,10 @@ draw_set_valign(fa_middle);
 for (var _i = 0; _i < array_length(_buttons); _i++)
 {
     var _b = _buttons[_i];
+    if (!(_b[$ "visible"] ?? true))
+    {
+        continue;   // e.g. Adopt Another Pal before Adult
+    }
     var _enabled = (_b[$ "enabled"] ?? true);
     var _hover = _enabled && (_b.action == hover_action);
     var _lift = _hover ? 3 : 0;
@@ -1669,6 +1684,108 @@ if (food_menu_open && game_state == "care")
 // ---------------------------------------------------------------------------
 // One-time Adult celebration
 // ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// Growth Goals checklist and the Adopt Another Pal teaser (care screen)
+// ---------------------------------------------------------------------------
+if ((goals_open || adopt_open) && game_state == "care")
+{
+    draw_set_alpha(0.4);
+    draw_set_color(c_black);
+    draw_rectangle(0, 0, gui_width, gui_height, false);
+    draw_set_alpha(1);
+
+    var _ip = goals_open ? goals_panel : adopt_panel;
+    draw_set_color(_c_panel);
+    draw_roundrect_ext(_ip.x1, _ip.y1, _ip.x2, _ip.y2, 24, 24, false);
+    draw_set_color(_c_ink);
+    draw_roundrect_ext(_ip.x1, _ip.y1, _ip.x2, _ip.y2, 24, 24, true);
+    var _ip_mid = (_ip.x1 + _ip.x2) / 2;
+
+    if (goals_open)
+    {
+        draw_set_halign(fa_center);
+        draw_set_valign(fa_middle);
+        draw_set_color(_c_ink);
+        draw_heading(_ip_mid, _ip.y1 + 40, "Growth Goals", 2.5);
+        draw_set_color(_c_leaf_dark);
+        draw_text_transformed(_ip_mid, _ip.y1 + 84,
+            string(goals_done_count()) + " of 5 done - Adult needs all five and a full growth bar", 1, 1, 0);
+
+        var _gl = goals_list();
+        for (var _gr = 0; _gr < array_length(_gl); _gr++)
+        {
+            var _goal = _gl[_gr];
+            var _g_done = (_goal.have >= _goal.target);
+            var _gy1 = goals_row_y + _gr * (goals_row_h + goals_row_gap);
+            var _gy2 = _gy1 + goals_row_h;
+            var _gcy = (_gy1 + _gy2) / 2;
+
+            // Goal card
+            draw_set_color(_g_done ? _c_bar_back : c_white);
+            draw_roundrect_ext(_ip.x1 + 30, _gy1, _ip.x2 - 30, _gy2, 14, 14, false);
+            draw_set_color(_g_done ? _c_leaf_dark : _c_ink);
+            draw_roundrect_ext(_ip.x1 + 30, _gy1, _ip.x2 - 30, _gy2, 14, 14, true);
+
+            // Check circle, ticked when done
+            var _gcx = _ip.x1 + 64;
+            if (_g_done)
+            {
+                draw_set_color(_c_leaf);
+                draw_circle(_gcx, _gcy, 15, false);
+                draw_set_color(c_white);
+                draw_line_width(_gcx - 7, _gcy, _gcx - 2, _gcy + 6, 4);
+                draw_line_width(_gcx - 2, _gcy + 6, _gcx + 8, _gcy - 7, 4);
+            }
+            draw_set_color(_g_done ? _c_leaf_dark : _c_ink);
+            draw_circle(_gcx, _gcy, 15, true);
+
+            // Name and requirement
+            draw_set_halign(fa_left);
+            draw_set_valign(fa_middle);
+            draw_set_color(_c_ink);
+            draw_text_transformed(_ip.x1 + 96, _gcy - 13, _goal.name, 1.3, 1.3, 0);
+            draw_set_color(_c_disabled_text);
+            draw_text_transformed(_ip.x1 + 96, _gcy + 14, _goal.need, 1, 1, 0);
+
+            // Counter
+            draw_set_halign(fa_right);
+            draw_set_color(_g_done ? _c_leaf_dark : _c_ink);
+            draw_text_transformed(_ip.x2 - 50, _gcy - 13,
+                string(min(_goal.have, _goal.target)) + "/" + string(_goal.target), 1.4, 1.4, 0);
+        }
+    }
+    else
+    {
+        draw_set_halign(fa_center);
+        draw_set_valign(fa_middle);
+        draw_set_color(_c_ink);
+        draw_heading(_ip_mid, _ip.y1 + 56, "Coming Soon", 2.5);
+        draw_text_ext_transformed(_ip_mid, _ip.y1 + 116, "A new pal will be available in a future update.",
+            22, (_ip.x2 - _ip.x1 - 60) / 1.2, 1.2, 1.2, 0);
+    }
+
+    // Close button
+    var _ic = goals_open ? goals_close : adopt_close;
+    var _ic_hover = goals_open ? goals_close_hover : adopt_close_hover;
+    var _ic_lift = _ic_hover ? 3 : 0;
+    draw_set_alpha(0.25);
+    draw_set_color(c_black);
+    draw_roundrect_ext(_ic.x1, _ic.y1 + 4, _ic.x2, _ic.y2 + 4, 16, 16, false);
+    draw_set_alpha(1);
+    draw_set_color(_ic_hover ? _c_button_hi : _c_button);
+    draw_roundrect_ext(_ic.x1, _ic.y1 - _ic_lift, _ic.x2, _ic.y2 - _ic_lift, 16, 16, false);
+    draw_set_color(_ic_hover ? _c_accent : _c_ink);
+    draw_roundrect_ext(_ic.x1, _ic.y1 - _ic_lift, _ic.x2, _ic.y2 - _ic_lift, 16, 16, true);
+    if (_ic_hover)
+    {
+        draw_roundrect_ext(_ic.x1 + 1, _ic.y1 - _ic_lift + 1, _ic.x2 - 1, _ic.y2 - _ic_lift - 1, 15, 15, true);
+    }
+    draw_set_halign(fa_center);
+    draw_set_valign(fa_middle);
+    draw_set_color(_c_ink);
+    draw_text_transformed((_ic.x1 + _ic.x2) / 2, (_ic.y1 + _ic.y2) / 2 - _ic_lift, "Close", 1.5, 1.5, 0);
+}
+
 if (celebration_open)
 {
     draw_set_alpha(0.4);
@@ -1814,7 +1931,7 @@ if (debug_mode && debug_panel_open)
     {
         var _right_names = ["Stage", "Coins (0 or more)", "Reward cooldown"];
         var _right_now   = [
-            "Now: " + growth_stage_names[growth_stage_index(growth_seconds)],
+            "Now: " + growth_stage_names[growth_stage],
             "Now: " + string(coins),
             (toy_cooldown_timer > 0) ? "Now: " + string(ceil(toy_cooldown_timer)) + "s left" : "Now: none"
         ];

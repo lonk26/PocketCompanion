@@ -21,6 +21,8 @@ if (!leave_prompt_open)
     feed_cooldown_timer = max(0, feed_cooldown_timer - _dt);
     pet_cooldown_timer  = max(0, pet_cooldown_timer  - _dt);
     rest_cooldown_timer = max(0, rest_cooldown_timer - _dt);
+    // Rest Mode nap (saved, so a reload does not skip it)
+    rest_nap_timer      = max(0, rest_nap_timer - _dt);
 }
 save_message_timer = max(0, save_message_timer - _dt);
 sfx_bounce_timer   = max(0, sfx_bounce_timer - _dt);
@@ -67,6 +69,39 @@ else
 {
     _care_buttons[3].label = "Play";
 }
+_care_buttons[3].enabled = true;
+
+// Rest Mode: while Mochi naps, every feeding option, Pet, Play and Rest are
+// greyed out with their plain names; the one countdown shows in the message
+// area. Save Game, Decor, Profiles and Quit stay available.
+var _napping = (rest_nap_timer > 0);
+for (var _nb = 0; _nb < array_length(_care_buttons); _nb++)
+{
+    var _cbn = _care_buttons[_nb];
+    switch (_cbn.action)
+    {
+        case "feed":
+            if (_napping) { _cbn.label = "Feed"; _cbn.enabled = false; }
+            break;
+        case "pet":
+            if (_napping) { _cbn.label = "Pet"; _cbn.enabled = false; }
+            break;
+        case "rest":
+            if (_napping) { _cbn.label = "Rest"; _cbn.enabled = false; }
+            break;
+        case "play":
+            if (_napping) { _cbn.label = "Play"; _cbn.enabled = false; }
+            break;
+        case "food_menu":
+            _cbn.enabled = !_napping;
+            break;
+        case "adopt_open":
+            // The adoption teaser button only appears once Mochi is an Adult
+            _cbn.visible = (growth_stage == 2);
+            break;
+    }
+}
+
 // Start needs enough Energy for the chosen game (charged only when pressed)
 screen_buttons.toy_ready[0].enabled = toy_game_affordable(toy_game_info(toy_game));
 
@@ -90,7 +125,8 @@ hover_action = "";
 for (var _i = 0; _i < array_length(_buttons); _i++)
 {
     var _b = _buttons[_i];
-    if ((_b[$ "enabled"] ?? true) && point_in_rectangle(_mx, _my, _b.x1, _b.y1, _b.x2, _b.y2))
+    if ((_b[$ "enabled"] ?? true) && (_b[$ "visible"] ?? true)
+        && point_in_rectangle(_mx, _my, _b.x1, _b.y1, _b.x2, _b.y2))
     {
         hover_action = _b.action;
         break;
@@ -107,7 +143,7 @@ var _save_now = false;
 // The one-time Adult celebration shows on the care screen until dismissed
 // (also right after Continue, if the save reached Adult but was not dismissed)
 celebration_open = (game_state == "care"
-    && growth_stage_index(growth_seconds) == 2
+    && growth_stage == 2
     && !adult_celebration_dismissed);
 
 // While the Test Stats panel is open it takes all input, so nothing clicks
@@ -288,10 +324,13 @@ else if (_modal)
                     // this Step sees no stage change, so no growth message,
                     // hop or sting plays, and an applied Adult is marked as
                     // already celebrated so the celebration does not open.
-                    if (debug_stage != growth_stage_index(growth_seconds))
+                    if (debug_stage != growth_stage)
                     {
+                        // Sets the stage directly: Adult does not need (or
+                        // mark) the Growth Goals
                         var _stage_starts = [0, growth_juvenile_seconds, growth_adult_seconds];
                         growth_seconds = _stage_starts[debug_stage];
+                        growth_stage = debug_stage;
                         adult_celebration_dismissed = (debug_stage == 2);
                         celebration_open = false;
                     }
@@ -504,7 +543,28 @@ else if (decor_open && game_state == "care")
         decor_hover = -1;
         decor_close_hover = false;
     }
-}else if (audio_panel_open && game_state == "title")
+}
+else if ((goals_open || adopt_open) && game_state == "care")
+{
+    hover_action = "";
+    var _info_close = goals_open ? goals_close : adopt_close;
+    var _info_hover = point_in_rectangle(_mx, _my, _info_close.x1, _info_close.y1, _info_close.x2, _info_close.y2);
+    goals_close_hover = goals_open && _info_hover;
+    adopt_close_hover = adopt_open && _info_hover;
+    if (_info_hover)
+    {
+        hover_action = "info_close";    // hand cursor
+    }
+    if (keyboard_check_pressed(vk_escape) || (_info_hover && mouse_check_button_pressed(mb_left)))
+    {
+        goals_open = false;
+        adopt_open = false;
+        goals_close_hover = false;
+        adopt_close_hover = false;
+        hover_action = "";
+    }
+}
+else if (audio_panel_open && game_state == "title")
 {
     // The audio panel takes all input, so the title buttons cannot be
     // clicked behind it. Each row toggles one setting.
@@ -860,6 +920,10 @@ switch (_action)
 
     // --- Care screen -------------------------------------------------------
     case "feed":
+        if (rest_nap_timer > 0)
+        {
+            break;      // napping: no feeding by any route
+        }
         if (fullness >= stat_max)
         {
             // No charge and no free-meal cooldown when already full
@@ -887,13 +951,17 @@ switch (_action)
         break;
 
     case "food_menu":
+        if (rest_nap_timer > 0)
+        {
+            break;
+        }
         food_menu_open = true;
         food_menu_hover = -1;
         food_menu_close_hover = false;
         break;
 
     case "pet":
-        if (pet_cooldown_timer > 0)
+        if (pet_cooldown_timer > 0 || rest_nap_timer > 0)
         {
             break;
         }
@@ -913,7 +981,8 @@ switch (_action)
         break;
 
     case "rest":
-        if (rest_cooldown_timer > 0)
+        // Clicks during a nap do nothing and give no goal progress
+        if (rest_cooldown_timer > 0 || rest_nap_timer > 0)
         {
             break;
         }
@@ -924,8 +993,12 @@ switch (_action)
         }
         else
         {
+            // A real Rest: Energy rises once, Rest Mode starts, and it counts
+            // once toward the "Rest together" goal
             energy = clamp(energy + rest_amount, stat_min, stat_max);
             rest_cooldown_timer = care_cooldown_seconds;
+            rest_nap_timer = rest_nap_seconds;
+            goal_rest_count = min(goal_rest_count + 1, goal_rest_target);
             set_reaction(pet_name + " settles down for a cozy nap. Zzz...", "resting", false);
             play_sfx(snd_rest_tone, sfx_gain_rest, 0);
             _save_now = true;
@@ -934,7 +1007,25 @@ switch (_action)
 
     case "play":
         // Minigame chooser first; nothing is charged until Start
+        if (rest_nap_timer > 0)
+        {
+            break;
+        }
         game_state = "toy_choose";
+        break;
+
+    case "goals_open":
+        goals_open = true;
+        goals_close_hover = false;
+        break;
+
+    case "adopt_open":
+        // Teaser only: opens a panel, never spends coins or changes the profile
+        if (growth_stage == 2)
+        {
+            adopt_open = true;
+            adopt_close_hover = false;
+        }
         break;
 
     case "dbg_open":
@@ -947,7 +1038,7 @@ switch (_action)
             debug_drag_row = -1;
             debug_hover_index = -1;
             // Working copies of the stage, coins and cooldown choice
-            debug_stage = growth_stage_index(growth_seconds);
+            debug_stage = growth_stage;
             debug_coins_text = string(coins);
             debug_coins_focus = false;
             debug_clear_cooldown = false;
@@ -1164,6 +1255,13 @@ if (game_state == "toy_play" && _state_before == "toy_play" && toy_game == "catc
         if (!toy_rewards_applied)
         {
             toy_rewards_applied = true;
+            // Growth Goal: a finished round (practice or reward) with at
+            // least one catch counts once. Quitting early never gets here.
+            if (toy_score >= 1)
+            {
+                goal_catch_rounds = min(goal_catch_rounds + 1, goal_catch_target);
+                _save_now = true;
+            }
 
             // The capped payout is calculated once, here. The same value is
             // added to the balance, shown on the results screen and used in
@@ -1352,6 +1450,13 @@ if (game_state == "toy_play" && _state_before == "toy_play" && toy_game == "dodg
         if (!toy_rewards_applied)
         {
             toy_rewards_applied = true;
+            // Growth Goal: a finished round (practice or reward) that lasted
+            // goal_dodge_seconds counts once. Esc never gets here.
+            if (dodge_elapsed >= goal_dodge_seconds)
+            {
+                goal_dodge_rounds = min(goal_dodge_rounds + 1, goal_dodge_target);
+                _save_now = true;
+            }
             var _d_reward_steps = toy_is_practice ? 0 : dodge_steps_for(dodge_elapsed);
             var _d_coins = _d_reward_steps * dodge_coins_per_step;
             toy_reward_coins     = _d_coins;
@@ -1381,7 +1486,7 @@ if (game_state == "toy_play" && _state_before == "toy_play" && toy_game == "dodg
 // Decor Shop is open and during the Adult celebration)
 // ---------------------------------------------------------------------------
 var _care_running = (game_state == "care" && !debug_panel_open && !celebration_open && !food_menu_open && !decor_open
-    && !leave_prompt_open);
+    && !leave_prompt_open && !goals_open && !adopt_open);
 if (_care_running)
 {
     var _happiness_rate = happiness_decay;
@@ -1400,7 +1505,7 @@ if (_care_running)
 // is taken away) and name the lowest need for the care panel.
 // ---------------------------------------------------------------------------
 growth_blocked_need = "";
-var _stage_before = growth_stage_index(growth_seconds);
+var _stage_before = growth_stage;
 if (_care_running && _stage_before < 2)
 {
     var _need_names  = ["Fullness", "Happiness", "Energy"];
@@ -1423,7 +1528,21 @@ if (_care_running && _stage_before < 2)
         growth_seconds = min(growth_seconds + _dt, growth_adult_seconds);
     }
 
-    var _stage_after = growth_stage_index(growth_seconds);
+    // Stage changes. Baby becomes Juvenile when the Baby growth target is
+    // met. Juvenile becomes Adult only when the growth bar is full AND every
+    // Growth Goal is done; until then the bar waits full and the care panel
+    // says "Finish Growth Goals to reach Adult". A goal finished elsewhere
+    // (a minigame, the Food Menu) counts here as soon as care runs again.
+    if (growth_stage == 0 && growth_seconds >= growth_juvenile_seconds)
+    {
+        growth_stage = 1;
+    }
+    else if (growth_stage == 1 && growth_seconds >= growth_adult_seconds && goals_all_done())
+    {
+        growth_stage = 2;
+    }
+
+    var _stage_after = growth_stage;
     if (_stage_after != _stage_before)
     {
         _save_now = true;
@@ -1441,7 +1560,7 @@ if (_care_running && _stage_before < 2)
         }
     }
 }
-pet_stage = growth_stage_names[growth_stage_index(growth_seconds)];
+pet_stage = growth_stage_names[growth_stage];
 
 // Critical hunger: any feeding raises Fullness above 0 and clears it
 is_starving = (fullness <= 0);
@@ -1474,6 +1593,11 @@ if (game_state == "toy_choose" || game_state == "toy_ready" || game_state == "to
 else if (is_starving)
 {
     pet_mood = "starving";
+}
+else if (rest_nap_timer > 0)
+{
+    // Rest Mode: asleep for the whole nap
+    pet_mood = "resting";
 }
 else if (reaction_timer > 0)
 {

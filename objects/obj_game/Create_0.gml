@@ -28,9 +28,17 @@ pet_stage = "Baby";         // derived from growth_seconds in Step
 // ---------------------------------------------------------------------------
 // Qualifying care time only counts on the care screen while every need is at
 // least growth_min_stat. Low needs pause growth; nothing is ever taken away.
+// The stage itself is saved too (growth_stage), so changing these targets
+// never moves a saved Mochi to another stage.
 growth_seconds          = 0;        // saved
-growth_juvenile_seconds = 30;
-growth_adult_seconds    = 75;
+growth_stage            = 0;        // saved: 0 Baby, 1 Juvenile, 2 Adult
+// Baby needs 38 s (was 30, about 25% more). Juvenile keeps its 45 s stretch,
+// so the bar is full at 83 s; Adult also needs every Growth Goal.
+growth_juvenile_seconds = 38;
+growth_adult_seconds    = growth_juvenile_seconds + 45;
+// Targets before this update, only used to read the stage of an old save
+growth_legacy_juvenile_seconds = 30;
+growth_legacy_adult_seconds    = 75;
 growth_min_stat         = 30;
 growth_blocked_need     = "";       // lowest need below the minimum, or ""
 growth_stage_names      = ["Baby", "Juvenile", "Adult"];
@@ -43,22 +51,116 @@ celebration_buttons = [
     { label: "Keep Playing", action: "grow_dismiss", x1: 520, y1: 440, x2: 760, y2: 494 }
 ];
 
-// Stage index (0, 1 or 2) for a given amount of growth time
-growth_stage_index = function(_seconds)
+// Stage of a save from before stages were saved (version 3 or older), from
+// its growth time and the targets it was played with
+growth_legacy_stage = function(_seconds)
 {
-    if (_seconds >= growth_adult_seconds)
+    if (_seconds >= growth_legacy_adult_seconds)
     {
         return 2;
     }
-    if (_seconds >= growth_juvenile_seconds)
+    if (_seconds >= growth_legacy_juvenile_seconds)
     {
         return 1;
     }
     return 0;
 };
+
+// ---------------------------------------------------------------------------
+// Growth Goals: all five are needed (with a full growth bar) to reach Adult.
+// Progress is saved per profile; the rug goal is read from the rugs owned,
+// so a paid rug bought before this update counts straight away.
+// ---------------------------------------------------------------------------
+goal_catch_target  = 2;     // finished Toy Catch rounds with at least one catch
+goal_dodge_target  = 2;     // finished Toy Dodge rounds lasting goal_dodge_seconds
+goal_dodge_seconds = 12;
+goal_moon_target   = 1;     // Moon Feasts eaten
+goal_rest_target   = 3;     // Rests that restored Energy
+goal_catch_rounds  = 0;     // saved
+goal_dodge_rounds  = 0;     // saved
+goal_moon_feasts   = 0;     // saved
+goal_rest_count    = 0;     // saved
+
+// Paid rugs owned (the free Classic Rug does not count)
+goal_paid_rugs = function()
+{
+    var _n = 0;
+    for (var _gi = 0; _gi < array_length(rugs); _gi++)
+    {
+        if (rug_owned[_gi] && rugs[_gi].cost > 0)
+        {
+            _n += 1;
+        }
+    }
+    return _n;
+};
+
+// The five goals for the checklist: name, requirement, progress and target
+goals_list = function()
+{
+    return [
+        { name: "Play Toy Catch", need: "Finish 2 rounds, catching at least one toy in each",
+          have: goal_catch_rounds, target: goal_catch_target },
+        { name: "Play Toy Dodge", need: "Survive " + string(goal_dodge_seconds) + " seconds in 2 finished rounds",
+          have: goal_dodge_rounds, target: goal_dodge_target },
+        { name: "Decorate the room", need: "Own 1 paid rug from the Decor Shop",
+          have: min(goal_paid_rugs(), 1), target: 1 },
+        { name: "Try Moon Feast", need: "Feed " + pet_name + " a Moon Feast once",
+          have: goal_moon_feasts, target: goal_moon_target },
+        { name: "Rest together", need: "Use Rest 3 times when it restores Energy",
+          have: goal_rest_count, target: goal_rest_target }
+    ];
+};
+
+goals_all_done = function()
+{
+    var _list = goals_list();
+    for (var _gd = 0; _gd < array_length(_list); _gd++)
+    {
+        if (_list[_gd].have < _list[_gd].target)
+        {
+            return false;
+        }
+    }
+    return true;
+};
+
+goals_done_count = function()
+{
+    var _list = goals_list();
+    var _n = 0;
+    for (var _gc = 0; _gc < array_length(_list); _gc++)
+    {
+        if (_list[_gc].have >= _list[_gc].target)
+        {
+            _n += 1;
+        }
+    }
+    return _n;
+};
+
+// Growth Goals checklist and the Adopt Another Pal teaser (care screen modals)
+goals_open        = false;
+goals_close_hover = false;
+goals_panel       = { x1: 340, y1: 60, x2: 940, y2: 640 };
+goals_row_y       = 172;    // top of the first goal card
+goals_row_h       = 70;
+goals_row_gap     = 8;
+goals_close       = { x1: 560, y1: 580, x2: 720, y2: 624 };
+adopt_open        = false;
+adopt_close_hover = false;
+adopt_panel       = { x1: 420, y1: 230, x2: 860, y2: 470 };
+adopt_close       = { x1: 560, y1: 404, x2: 720, y2: 448 };
+
+// ---------------------------------------------------------------------------
+// Rest Mode: a successful Rest puts Mochi to sleep for a short nap. Feeding,
+// Pet, Play and Rest wait until it ends. The time left is saved.
+// ---------------------------------------------------------------------------
+rest_nap_seconds = 5;
+rest_nap_timer   = 0;
 // Starting values for a new game (also used by Reset Debug Save)
 start_coins = 20;
-start_stat  = 75;
+start_stat  = 60;           // new profiles start a little lower (was 75)
 
 coins     = start_coins;
 
@@ -120,6 +222,10 @@ food_can_help = function(_food)
 // Why a food cannot be eaten right now, or "" if it can
 food_block_reason = function(_food)
 {
+    if (rest_nap_timer > 0)
+    {
+        return pet_name + " is resting";
+    }
     if (_food.free)
     {
         if (coins >= feed_cost)
@@ -169,6 +275,10 @@ food_eat = function(_food)
     }
     set_reaction(string_replace(_food.text, "%s", pet_name), "eating", true);
     play_sfx(snd_feed_crunch, sfx_gain_crunch, 0.05);
+    if (_food.name == "Moon Feast")
+    {
+        goal_moon_feasts = min(goal_moon_feasts + 1, goal_moon_target);
+    }
 };
 
 // Food Menu panel (a modal on the care screen)
@@ -277,7 +387,7 @@ update_pet_layout = function()
     // does not change; its hit area still follows whatever is drawn.
     if (game_state != "toy_play")
     {
-        pet_scale *= growth_stage_size[growth_stage_index(growth_seconds)];
+        pet_scale *= growth_stage_size[growth_stage];
     }
 
     // Idle breathing (squash and stretch) and a hop after care actions
@@ -398,7 +508,7 @@ toy_game_info = function(_id)
 };
 toy_game_unlocked = function(_info)
 {
-    return growth_stage_index(growth_seconds) >= _info.unlock_stage;
+    return growth_stage >= _info.unlock_stage;
 };
 // Energy is compared as it is shown (rounded), so "10 / 100" on the bar
 // always means a 10-Energy game can start
@@ -666,7 +776,11 @@ screen_buttons = {
         // three-line icon with a "Menu" tooltip
         { label: "", action: "food_menu", icon: "menu", x1: 1172, y1: 370, x2: 1220, y2: 418 },
         // Mute Music / Unmute Music (label set in Step from music_enabled)
-        { label: "Mute Music", action: "music_toggle", x1: 1076, y1: 42, x2: 1236, y2: 78 }
+        { label: "Mute Music", action: "music_toggle", x1: 1076, y1: 42, x2: 1236, y2: 78 },
+        // Growth Goals, next to the growth bar and its status line
+        { label: "Growth Goals", action: "goals_open", x1: 1090, y1: 122, x2: 1220, y2: 148 },
+        // Adopt Another Pal teaser: only visible at Adult (set in Step)
+        { label: "Adopt Another Pal", action: "adopt_open", visible: false, x1: 210, y1: 66, x2: 430, y2: 106 }
     ],
     // Minigame chooser: the game cards are handled separately (see toy_games)
     toy_choose: [
@@ -1217,7 +1331,7 @@ decor_close_hover = false;
 // The display name lives only inside the profile list, never in a file name.
 // Gameplay changes stay in memory until the player chooses Save Game (or Save
 // & Quit / Save & Return). Debug runs (F6) use their own list and files.
-save_version = 3;           // 2 adds growth, 3 adds rugs; versions 1 and 2 still load
+save_version = 4;           // 2 adds growth, 3 adds rugs, 4 adds stage, goals and nap; 1-3 still load
 save_prefix  = debug_mode ? "pocket_companion_debug_" : "pocket_companion_";
 profile_index_file = save_prefix + "profiles.json";
 profile_index_temp = save_prefix + "profiles.tmp";
@@ -1351,7 +1465,9 @@ state_signature = function()
 {
     var _sig = string(coins) + "|" + string(round(fullness)) + "|" + string(round(happiness))
         + "|" + string(round(energy)) + "|" + string(floor(growth_seconds))
-        + "|" + string(adult_celebration_dismissed) + "|" + string(rug_equipped) + "|";
+        + "|" + string(adult_celebration_dismissed) + "|" + string(rug_equipped)
+        + "|" + string(growth_stage) + "|" + string(goal_catch_rounds) + string(goal_dodge_rounds)
+        + string(goal_moon_feasts) + string(goal_rest_count) + "|";
     for (var _si = 0; _si < array_length(rug_owned); _si++)
     {
         _sig += rug_owned[_si] ? "1" : "0";
@@ -1396,7 +1512,13 @@ save_game = function()
         growth_seconds:     growth_seconds,
         adult_celebration_dismissed: adult_celebration_dismissed,
         rugs_owned:         _owned_ids,
-        rug_equipped:       rugs[rug_equipped].id
+        rug_equipped:       rugs[rug_equipped].id,
+        growth_stage:       growth_stage,
+        goal_catch_rounds:  goal_catch_rounds,
+        goal_dodge_rounds:  goal_dodge_rounds,
+        goal_moon_feasts:   goal_moon_feasts,
+        goal_rest_count:    goal_rest_count,
+        rest_nap:           rest_nap_timer
     };
 
     var _saved = json_write_file(_data, save_file_name, save_temp_name);
@@ -1417,6 +1539,22 @@ save_read_number = function(_data, _name, _min, _max)
         return undefined;
     }
     return clamp(_value, _min, _max);
+};
+
+// Saved stage (0-2). Version 4 saves store it; older saves get it from their
+// growth time and the targets they were played with, so raising the Baby
+// target never changes the stage of an existing profile.
+save_read_stage = function(_data, _version, _growth)
+{
+    if (!is_undefined(_version) && _version >= 4)
+    {
+        var _stage = save_read_number(_data, "growth_stage", 0, 2);
+        if (!is_undefined(_stage))
+        {
+            return floor(_stage);
+        }
+    }
+    return growth_legacy_stage(is_undefined(_growth) ? 0 : _growth);
 };
 
 // Load the save if it is valid. Returns true on success. On any problem the
@@ -1444,7 +1582,7 @@ load_game = function()
     var _growth    = save_read_number(_data, "growth_seconds", 0, growth_adult_seconds);
     var _dismissed = save_read_number(_data, "adult_celebration_dismissed", 0, 1);
 
-    if (is_undefined(_version) || (_version != 1 && _version != 2 && _version != save_version)
+    if (is_undefined(_version) || (_version != 1 && _version != 2 && _version != 3 && _version != save_version)
         || is_undefined(_fullness) || is_undefined(_happiness)
         || is_undefined(_energy) || is_undefined(_coins) || is_undefined(_toy_cd) || is_undefined(_meal_cd))
     {
@@ -1460,7 +1598,30 @@ load_game = function()
     free_meal_cooldown_timer = _meal_cd;
     growth_seconds              = is_undefined(_growth) ? 0 : _growth;
     adult_celebration_dismissed = !is_undefined(_dismissed) && (_dismissed >= 0.5);
-    pet_stage = growth_stage_names[growth_stage_index(growth_seconds)];
+    // Keep the saved stage, and line the growth bar up with it
+    growth_stage = save_read_stage(_data, _version, _growth);
+    if (growth_stage == 1)
+    {
+        growth_seconds = max(growth_seconds, growth_juvenile_seconds);
+    }
+    else if (growth_stage == 2)
+    {
+        growth_seconds = growth_adult_seconds;
+    }
+    pet_stage = growth_stage_names[growth_stage];
+
+    // Growth Goals and the nap (version 4). Older saves start every counter
+    // at zero; the rug goal is read from the rugs owned, so it needs no field.
+    var _g_catch = save_read_number(_data, "goal_catch_rounds", 0, goal_catch_target);
+    var _g_dodge = save_read_number(_data, "goal_dodge_rounds", 0, goal_dodge_target);
+    var _g_moon  = save_read_number(_data, "goal_moon_feasts", 0, goal_moon_target);
+    var _g_rest  = save_read_number(_data, "goal_rest_count", 0, goal_rest_target);
+    var _nap     = save_read_number(_data, "rest_nap", 0, rest_nap_seconds);
+    goal_catch_rounds = is_undefined(_g_catch) ? 0 : floor(_g_catch);
+    goal_dodge_rounds = is_undefined(_g_dodge) ? 0 : floor(_g_dodge);
+    goal_moon_feasts  = is_undefined(_g_moon)  ? 0 : floor(_g_moon);
+    goal_rest_count   = is_undefined(_g_rest)  ? 0 : floor(_g_rest);
+    rest_nap_timer    = is_undefined(_nap)     ? 0 : _nap;
 
     // Optional rug fields: older saves (versions 1 and 2) have none, so they
     // keep the free Classic Rug. Unknown ids are ignored, and an equipped rug
@@ -1510,7 +1671,15 @@ new_game_state = function()
     pet_cooldown_timer       = 0;
     rest_cooldown_timer      = 0;
     growth_seconds              = 0;
+    growth_stage                = 0;
     growth_blocked_need         = "";
+    goal_catch_rounds           = 0;
+    goal_dodge_rounds           = 0;
+    goal_moon_feasts            = 0;
+    goal_rest_count             = 0;
+    rest_nap_timer              = 0;
+    goals_open                  = false;
+    adopt_open                  = false;
     adult_celebration_dismissed = false;
     celebration_open            = false;
     food_menu_open              = false;
@@ -1578,11 +1747,12 @@ profile_peek = function(_id)
     {
         return { ok: false, stage: "", coins: 0 };
     }
-    var _growth = save_read_number(_data, "growth_seconds", 0, growth_adult_seconds);
-    var _coins  = save_read_number(_data, "coins", 0, 999999);
+    var _growth  = save_read_number(_data, "growth_seconds", 0, growth_adult_seconds);
+    var _coins   = save_read_number(_data, "coins", 0, 999999);
+    var _version = save_read_number(_data, "version", 0, 1000000);
     return {
         ok:    !is_undefined(_coins),
-        stage: growth_stage_names[growth_stage_index(is_undefined(_growth) ? 0 : _growth)],
+        stage: growth_stage_names[save_read_stage(_data, _version, _growth)],
         coins: is_undefined(_coins) ? 0 : floor(_coins)
     };
 };
