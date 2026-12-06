@@ -397,7 +397,9 @@ screen_buttons = {
         { label: "Pet",  action: "pet",  x1: 890, y1: 428, x2: 1220, y2: 476 },
         { label: "Rest", action: "rest", x1: 890, y1: 486, x2: 1220, y2: 534 },
         { label: "Play", action: "play", x1: 890, y1: 544, x2: 1220, y2: 592 },
-        { label: "Menu", action: "menu", x1: 890, y1: 610, x2: 1220, y2: 658 },
+        { label: "Menu", action: "menu", x1: 1060, y1: 610, x2: 1220, y2: 658 },
+        // Decor Shop, sharing the bottom row with Menu
+        { label: "Decor", action: "decor_open", x1: 890, y1: 610, x2: 1050, y2: 658 },
         // Food Menu: small square to the right of quick feed, drawn as a
         // three-line icon with a "Menu" tooltip
         { label: "", action: "food_menu", icon: "menu", x1: 1172, y1: 370, x2: 1220, y2: 418 },
@@ -727,9 +729,171 @@ audio_row_half_h   = 26;
 audio_close        = { x1: 560, y1: 412, x2: 720, y2: 456 };
 
 // ---------------------------------------------------------------------------
+// Decor Shop: rugs (the only decoration slot for now). Cosmetic only.
+// ---------------------------------------------------------------------------
+// Index 0 is the original rug, free and always owned. Saves store rug ids,
+// so the order of this list can change later without breaking saves.
+rugs = [
+    { id: "classic", name: "Classic Rug",      cost: 0,  style: 0, about: "The cozy teal rug Mochi started with" },
+    { id: "paw",     name: "Paw Print Rug",    cost: 10, style: 1, about: "Sage green with paw prints" },
+    { id: "checker", name: "Checkerboard Rug", cost: 20, style: 2, about: "Peach and cream checks" },
+    { id: "star",    name: "Starlight Rug",    cost: 30, style: 3, about: "Deep blue with gold stars" }
+];
+rug_owned    = [true, false, false, false];   // set again in new_game_state
+rug_equipped = 0;
+
+// Index of a rug id, or -1
+rug_index_of = function(_id)
+{
+    for (var _ri = 0; _ri < array_length(rugs); _ri++)
+    {
+        if (rugs[_ri].id == _id)
+        {
+            return _ri;
+        }
+    }
+    return -1;
+};
+
+// What a shop card shows and whether it can be clicked:
+// "equipped", "equip", "buy" or "short" (not enough coins)
+rug_shop_state = function(_index)
+{
+    if (_index == rug_equipped)
+    {
+        return "equipped";
+    }
+    if (rug_owned[_index])
+    {
+        return "equip";
+    }
+    return (coins >= rugs[_index].cost) ? "buy" : "short";
+};
+
+// Draw a rug as a floor ellipse: outer border ring, inner field and the
+// pattern, which stays inside the inner field. Used for the room and for the
+// small previews in the shop, so both always match. Sizes follow the inner
+// field's height, so patterns stay readable at both sizes.
+draw_rug = function(_style, _cx, _cy, _rx, _ry)
+{
+    var _ix = _rx * 0.82;      // inner field radii (same as the original rug)
+    var _iy = _ry * 0.69;
+    var _outer = make_color_rgb(150, 190, 180);
+    var _inner = make_color_rgb(190, 220, 210);
+    if (_style == 1)
+    {
+        _outer = make_color_rgb(156, 190, 140);
+        _inner = make_color_rgb(188, 214, 168);
+    }
+    else if (_style == 2)
+    {
+        _outer = make_color_rgb(236, 160, 120);
+        _inner = make_color_rgb(255, 243, 225);
+    }
+    else if (_style == 3)
+    {
+        _outer = make_color_rgb(32, 40, 88);
+        _inner = make_color_rgb(48, 62, 124);
+    }
+    draw_set_color(_outer);
+    draw_ellipse(_cx - _rx, _cy - _ry, _cx + _rx, _cy + _ry, false);
+    draw_set_color(_inner);
+    draw_ellipse(_cx - _ix, _cy - _iy, _cx + _ix, _cy + _iy, false);
+
+    if (_style == 1)
+    {
+        // Paw prints on a staggered grid: a pad and four toes each
+        var _ps = _iy * 0.30;
+        var _gx = _iy * 1.5;
+        var _gy = _iy * 0.55;
+        draw_set_color(make_color_rgb(92, 128, 88));
+        for (var _row = -2; _row <= 2; _row++)
+        {
+            var _py = _cy + _row * _gy;
+            var _shift = ((_row + 2) mod 2) * _gx * 0.5;
+            for (var _col = -8; _col <= 8; _col++)
+            {
+                var _px = _cx + _col * _gx + _shift;
+                var _u = (abs(_px - _cx) + _ps) / _ix;
+                var _v = (abs(_py - _cy) + _ps * 0.8) / _iy;
+                if (_u * _u + _v * _v <= 1)
+                {
+                    draw_ellipse(_px - _ps * 0.45, _py - _ps * 0.15, _px + _ps * 0.45, _py + _ps * 0.5, false);
+                    draw_circle(_px - _ps * 0.55, _py - _ps * 0.35, _ps * 0.17, false);
+                    draw_circle(_px - _ps * 0.2,  _py - _ps * 0.6,  _ps * 0.17, false);
+                    draw_circle(_px + _ps * 0.2,  _py - _ps * 0.6,  _ps * 0.17, false);
+                    draw_circle(_px + _ps * 0.55, _py - _ps * 0.35, _ps * 0.17, false);
+                }
+            }
+        }
+    }
+    else if (_style == 2)
+    {
+        // Checkerboard: peach squares on the cream field. Each row of squares
+        // is trimmed to the field's width at that row, so none spill out.
+        var _ch = _iy * 0.5;
+        var _cw = _ch * 1.6;
+        draw_set_color(make_color_rgb(242, 176, 132));
+        for (var _cr = -2; _cr < 2; _cr++)
+        {
+            var _y1 = _cy + _cr * _ch;
+            var _y2 = _y1 + _ch;
+            var _edge = max(abs(_y1 - _cy), abs(_y2 - _cy)) / _iy;   // widest |v| in the row
+            var _half = _ix * sqrt(max(0, 1 - _edge * _edge));
+            for (var _cc = -12; _cc < 12; _cc++)
+            {
+                if (((_cr + _cc) mod 2 + 2) mod 2 != 0)
+                {
+                    continue;
+                }
+                var _x1 = max(_cx + _cc * _cw, _cx - _half);
+                var _x2 = min(_cx + (_cc + 1) * _cw, _cx + _half);
+                if (_x2 > _x1)
+                {
+                    draw_rectangle(_x1, _y1, _x2, _y2, false);
+                }
+            }
+        }
+    }
+    else if (_style == 3)
+    {
+        // Gold stars at fixed spots (u, v inside the field, and size)
+        var _stars = [
+            [-0.78, -0.05, 1.0], [-0.55, -0.55, 0.7], [-0.45, 0.45, 0.9], [-0.25, -0.1, 0.6],
+            [ 0.0,  -0.6, 0.8],  [ 0.05,  0.55, 0.7], [ 0.28,  0.05, 0.6], [ 0.48, -0.5, 0.9],
+            [ 0.55,  0.45, 0.75],[ 0.8,  -0.02, 1.0]
+        ];
+        draw_set_color(make_color_rgb(250, 205, 80));
+        for (var _sn = 0; _sn < array_length(_stars); _sn++)
+        {
+            var _sz = _stars[_sn][2] * _iy * 0.28;
+            var _sx = _cx + _stars[_sn][0] * _ix;
+            var _sy = _cy + _stars[_sn][1] * _iy;
+            for (var _sp = 0; _sp < 5; _sp++)
+            {
+                var _sa = 90 + _sp * 72;
+                var _ox = _sx + lengthdir_x(_sz, _sa);
+                var _oy = _sy + lengthdir_y(_sz, _sa);
+                draw_triangle(_sx, _sy, _ox, _oy, _sx + lengthdir_x(_sz * 0.42, _sa - 36), _sy + lengthdir_y(_sz * 0.42, _sa - 36), false);
+                draw_triangle(_sx, _sy, _ox, _oy, _sx + lengthdir_x(_sz * 0.42, _sa + 36), _sy + lengthdir_y(_sz * 0.42, _sa + 36), false);
+            }
+        }
+        // A few tiny sparkles
+        draw_circle(_cx - 0.65 * _ix, _cy + 0.1 * _iy, max(1, _iy * 0.05), false);
+        draw_circle(_cx + 0.15 * _ix, _cy - 0.35 * _iy, max(1, _iy * 0.05), false);
+        draw_circle(_cx + 0.68 * _ix, _cy + 0.2 * _iy, max(1, _iy * 0.05), false);
+    }
+};
+
+// Decor Shop panel: same size, cards and close button as the Food Menu, so
+// it looks the same and the same hover and click bounds apply
+decor_open        = false;
+decor_hover       = -1;     // card under the mouse (clickable cards only), or -1
+decor_close_hover = false;
+// ---------------------------------------------------------------------------
 // Local save (GameMaker's normal save area for this game)
 // ---------------------------------------------------------------------------
-save_version   = 2;         // 2 adds growth; version 1 saves still load
+save_version   = 3;         // 2 adds growth, 3 adds rugs; versions 1 and 2 still load
 save_file_name = "pocket_companion_save.json";
 save_temp_name = "pocket_companion_save.tmp";
 if (debug_mode)
@@ -748,6 +912,16 @@ autosave_timer    = autosave_interval;
 // so a failed write cannot leave a half-written save behind.
 save_game = function()
 {
+    // Owned rugs are saved by id (the free Classic Rug is always included)
+    var _owned_ids = [];
+    for (var _oi = 0; _oi < array_length(rugs); _oi++)
+    {
+        if (rug_owned[_oi])
+        {
+            array_push(_owned_ids, rugs[_oi].id);
+        }
+    }
+
     var _data = {
         version:            save_version,
         fullness:           fullness,
@@ -757,7 +931,9 @@ save_game = function()
         toy_cooldown:       toy_cooldown_timer,
         free_meal_cooldown: free_meal_cooldown_timer,
         growth_seconds:     growth_seconds,
-        adult_celebration_dismissed: adult_celebration_dismissed
+        adult_celebration_dismissed: adult_celebration_dismissed,
+        rugs_owned:         _owned_ids,
+        rug_equipped:       rugs[rug_equipped].id
     };
 
     var _saved = false;
@@ -857,7 +1033,7 @@ load_game = function()
     var _growth    = save_read_number(_data, "growth_seconds", 0, growth_adult_seconds);
     var _dismissed = save_read_number(_data, "adult_celebration_dismissed", 0, 1);
 
-    if (is_undefined(_version) || (_version != 1 && _version != save_version)
+    if (is_undefined(_version) || (_version != 1 && _version != 2 && _version != save_version)
         || is_undefined(_fullness) || is_undefined(_happiness)
         || is_undefined(_energy) || is_undefined(_coins) || is_undefined(_toy_cd) || is_undefined(_meal_cd))
     {
@@ -874,6 +1050,37 @@ load_game = function()
     growth_seconds              = is_undefined(_growth) ? 0 : _growth;
     adult_celebration_dismissed = !is_undefined(_dismissed) && (_dismissed >= 0.5);
     pet_stage = growth_stage_names[growth_stage_index(growth_seconds)];
+
+    // Optional rug fields: older saves (versions 1 and 2) have none, so they
+    // keep the free Classic Rug. Unknown ids are ignored, and an equipped rug
+    // must be owned, otherwise the Classic Rug is used.
+    rug_owned = array_create(array_length(rugs), false);
+    rug_owned[0] = true;
+    rug_equipped = 0;
+    var _owned_list = _data[$ "rugs_owned"];
+    if (is_array(_owned_list))
+    {
+        for (var _li = 0; _li < array_length(_owned_list); _li++)
+        {
+            if (is_string(_owned_list[_li]))
+            {
+                var _found = rug_index_of(_owned_list[_li]);
+                if (_found >= 0)
+                {
+                    rug_owned[_found] = true;
+                }
+            }
+        }
+    }
+    var _equipped_id = _data[$ "rug_equipped"];
+    if (is_string(_equipped_id))
+    {
+        var _eq = rug_index_of(_equipped_id);
+        if (_eq >= 0 && rug_owned[_eq])
+        {
+            rug_equipped = _eq;
+        }
+    }
     return true;
 };
 
@@ -896,6 +1103,10 @@ new_game_state = function()
     adult_celebration_dismissed = false;
     celebration_open            = false;
     food_menu_open              = false;
+    decor_open                  = false;
+    rug_owned    = array_create(array_length(rugs), false);
+    rug_owned[0] = true;
+    rug_equipped = 0;
     pet_stage   = growth_stage_names[0];
     is_starving = false;
     reaction_text  = "";

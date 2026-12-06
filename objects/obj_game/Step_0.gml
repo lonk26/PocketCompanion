@@ -289,7 +289,72 @@ else if (food_menu_open && game_state == "care")
         food_menu_close_hover = false;
     }
 }
-else if (audio_panel_open && game_state == "title")
+else if (decor_open && game_state == "care")
+{
+    // The Decor Shop works like the Food Menu: it takes all input, so the
+    // care controls behind it cannot be clicked. Only cards that can do
+    // something (Buy & Equip, or Equip) are hovered.
+    hover_action = "";
+    decor_hover = -1;
+    for (var _di = 0; _di < array_length(rugs); _di++)
+    {
+        var _card_y1 = food_menu_row_y + _di * (food_menu_row_h + food_menu_row_gap);
+        var _card_state = rug_shop_state(_di);
+        if (point_in_rectangle(_mx, _my, food_menu_row_x1, _card_y1, food_menu_row_x2, _card_y1 + food_menu_row_h)
+            && (_card_state == "buy" || _card_state == "equip"))
+        {
+            decor_hover = _di;
+            hover_action = "decor_card";   // hand cursor
+        }
+    }
+    var _dcl = food_menu_close;
+    decor_close_hover = point_in_rectangle(_mx, _my, _dcl.x1, _dcl.y1, _dcl.x2, _dcl.y2);
+    if (decor_close_hover)
+    {
+        hover_action = "decor_close";
+    }
+
+    if (keyboard_check_pressed(vk_escape))
+    {
+        decor_open = false;
+    }
+    else if (mouse_check_button_pressed(mb_left))
+    {
+        if (decor_close_hover)
+        {
+            decor_open = false;
+        }
+        else if (decor_hover >= 0)
+        {
+            // Checked again right before paying, so the price is only ever
+            // taken once and only when the coins are there
+            var _rug_pick  = decor_hover;
+            var _pick_state = rug_shop_state(_rug_pick);
+            if (_pick_state == "buy")
+            {
+                coins -= rugs[_rug_pick].cost;
+                rug_owned[_rug_pick] = true;
+                rug_equipped = _rug_pick;
+                set_reaction(pet_name + " loves the new " + rugs[_rug_pick].name + "!", "happy", true);
+                _save_now = true;     // coins, ownership and the equipped rug together
+                decor_open = false;   // close so the new rug shows in the room
+            }
+            else if (_pick_state == "equip")
+            {
+                rug_equipped = _rug_pick;
+                set_reaction(pet_name + " settles onto the " + rugs[_rug_pick].name + ".", "happy", false);
+                _save_now = true;
+                decor_open = false;
+            }
+        }
+    }
+    if (!decor_open)
+    {
+        hover_action = "";
+        decor_hover = -1;
+        decor_close_hover = false;
+    }
+}else if (audio_panel_open && game_state == "title")
 {
     // The audio panel takes all input, so the title buttons cannot be
     // clicked behind it. Each row toggles one setting.
@@ -455,6 +520,12 @@ switch (_action)
                 _save_now = true;
             }
         }
+        break;
+
+    case "decor_open":
+        decor_open = true;
+        decor_hover = -1;
+        decor_close_hover = false;
         break;
 
     case "food_menu":
@@ -708,10 +779,10 @@ if (game_state == "toy_play" && _state_before == "toy_play")
 
 // ---------------------------------------------------------------------------
 // Gentle stat decline, only while the care screen is open
-// (paused on the menus, during Toy Catch, while Test Stats or the Food Menu is
-// open and during the Adult celebration)
+// (paused on the menus, during Toy Catch, while Test Stats, the Food Menu or the
+// Decor Shop is open and during the Adult celebration)
 // ---------------------------------------------------------------------------
-var _care_running = (game_state == "care" && !debug_panel_open && !celebration_open && !food_menu_open);
+var _care_running = (game_state == "care" && !debug_panel_open && !celebration_open && !food_menu_open && !decor_open);
 if (_care_running)
 {
     var _happiness_rate = happiness_decay;

@@ -24,8 +24,6 @@ var _c_pot_rim    = make_color_rgb(178, 92, 66);
 var _c_soil       = make_color_rgb(92, 62, 44);
 var _c_leaf       = make_color_rgb(110, 170, 100);
 var _c_leaf_dark  = make_color_rgb(84, 140, 80);
-var _c_rug        = make_color_rgb(150, 190, 180);
-var _c_rug_inner  = make_color_rgb(190, 220, 210);
 // Mochi: dusty lavender fur so it stands out from the beige wall and wood
 var _c_pet        = make_color_rgb(167, 138, 196);   // #A78AC4 main fur
 var _c_pet_dark   = make_color_rgb(142, 111, 174);   // #8E6FAE paws
@@ -166,13 +164,11 @@ if (game_state != "instructions" && game_state != "credits")
     var _cy       = pet_cy;
     var _show_rug = pet_show_rug;
 
-    // Rug (not during Toy Catch, where Mochi runs around) and shadow
+    // Equipped rug (not during Toy Catch, where Mochi runs around) and shadow.
+    // Same size and place as the original rug.
     if (_show_rug)
     {
-        draw_set_color(_c_rug);
-        draw_ellipse(_px - 170 * _s, _ground - 20 * _s, _px + 170 * _s, _ground + 45 * _s, false);
-        draw_set_color(_c_rug_inner);
-        draw_ellipse(_px - 140 * _s, _ground - 10 * _s, _px + 140 * _s, _ground + 35 * _s, false);
+        draw_rug(rugs[rug_equipped].style, _px, _ground + 12.5 * _s, 170 * _s, 32.5 * _s);
     }
     draw_set_alpha(0.2);
     draw_set_color(c_black);
@@ -1327,6 +1323,149 @@ if (debug_mode && debug_panel_open)
     }
 }
 
+// ---------------------------------------------------------------------------
+// Decor Shop panel (care screen): same panel, cards and Close button as the
+// Food Menu, with a small preview of each rug on its card
+// ---------------------------------------------------------------------------
+if (decor_open && game_state == "care")
+{
+    draw_set_alpha(0.4);
+    draw_set_color(c_black);
+    draw_rectangle(0, 0, gui_width, gui_height, false);
+    draw_set_alpha(1);
+
+    var _dsp = food_menu_panel;
+    draw_set_color(_c_panel);
+    draw_roundrect_ext(_dsp.x1, _dsp.y1, _dsp.x2, _dsp.y2, 24, 24, false);
+    draw_set_color(_c_ink);
+    draw_roundrect_ext(_dsp.x1, _dsp.y1, _dsp.x2, _dsp.y2, 24, 24, true);
+
+    var _ds_cx = (_dsp.x1 + _dsp.x2) / 2;
+    draw_set_halign(fa_center);
+    draw_set_valign(fa_middle);
+    draw_heading(_ds_cx, _dsp.y1 + 38, "Decor Shop", 2.5);
+
+    // Coin balance, centred under the title
+    var _ds_coin_text = "Coins: " + string(coins);
+    var _ds_coin_w = 24 + string_width(_ds_coin_text) * 1.3;
+    var _ds_coin_x = _ds_cx - _ds_coin_w / 2;
+    var _ds_coin_y = _dsp.y1 + 84;
+    draw_set_color(_c_coin);
+    draw_circle(_ds_coin_x + 9, _ds_coin_y, 9, false);
+    draw_set_color(_c_ink);
+    draw_circle(_ds_coin_x + 9, _ds_coin_y, 9, true);
+    draw_set_halign(fa_left);
+    draw_text_transformed(_ds_coin_x + 24, _ds_coin_y, _ds_coin_text, 1.3, 1.3, 0);
+
+    for (var _dr = 0; _dr < array_length(rugs); _dr++)
+    {
+        var _rug      = rugs[_dr];
+        var _ds_state = rug_shop_state(_dr);
+        var _ds_short = (_ds_state == "short");
+        var _ds_hot   = (_dr == decor_hover);
+        var _ds_x1    = food_menu_row_x1;
+        var _ds_x2    = food_menu_row_x2;
+        var _ds_y1    = food_menu_row_y + _dr * (food_menu_row_h + food_menu_row_gap);
+        var _ds_y2    = _ds_y1 + food_menu_row_h;
+
+        // Card: greyed out when it cannot be afforded, highlighted on hover,
+        // and outlined in green while equipped
+        draw_set_color(_ds_short ? _c_bar_back : (_ds_hot ? _c_button_hi : _c_button));
+        draw_roundrect_ext(_ds_x1, _ds_y1, _ds_x2, _ds_y2, 14, 14, false);
+        if (_ds_short)
+        {
+            draw_set_color(_c_disabled_text);
+        }
+        else if (_ds_hot)
+        {
+            draw_set_color(_c_accent);
+        }
+        else if (_ds_state == "equipped")
+        {
+            draw_set_color(_c_leaf_dark);
+        }
+        else
+        {
+            draw_set_color(_c_ink);
+        }
+        draw_roundrect_ext(_ds_x1, _ds_y1, _ds_x2, _ds_y2, 14, 14, true);
+        if (_ds_hot || _ds_state == "equipped")
+        {
+            draw_roundrect_ext(_ds_x1 + 1, _ds_y1 + 1, _ds_x2 - 1, _ds_y2 - 1, 13, 13, true);
+        }
+
+        // Preview: the same rug drawing as the room, on a little floor tile
+        var _pv_x1 = _ds_x1 + 10;
+        var _pv_x2 = _ds_x1 + 114;
+        var _pv_y1 = _ds_y1 + 10;
+        var _pv_y2 = _ds_y2 - 10;
+        draw_set_color(_c_floor);
+        draw_roundrect_ext(_pv_x1, _pv_y1, _pv_x2, _pv_y2, 10, 10, false);
+        draw_rug(_rug.style, (_pv_x1 + _pv_x2) / 2, (_pv_y1 + _pv_y2) / 2, 48, 26);
+        draw_set_color(_c_ink);
+        draw_roundrect_ext(_pv_x1, _pv_y1, _pv_x2, _pv_y2, 10, 10, true);
+
+        var _ds_text_c = _ds_short ? _c_disabled_text : _c_ink;
+        var _ds_tx     = _pv_x2 + 14;
+        var _ds_top_y  = _ds_y1 + 18;
+        var _ds_mid_y  = _ds_y1 + 44;
+        var _ds_low_y  = _ds_y1 + 68;
+
+        // Top line: name, and the price (or Owned) on the right
+        draw_set_valign(fa_middle);
+        draw_set_halign(fa_left);
+        draw_set_color(_ds_text_c);
+        draw_text_transformed(_ds_tx, _ds_top_y, _rug.name, 1.3, 1.3, 0);
+        draw_set_halign(fa_right);
+        var _ds_price = "Owned";
+        if (!rug_owned[_dr])
+        {
+            _ds_price = string(_rug.cost) + " coins";
+        }
+        draw_text_transformed(_ds_x2 - 16, _ds_top_y, _ds_price, 1.3, 1.3, 0);
+
+        // Middle line: the design
+        draw_set_halign(fa_left);
+        draw_text(_ds_tx, _ds_mid_y, _rug.about);
+
+        // Bottom line, right-aligned: what clicking does, or why it can't
+        var _ds_status = "Equipped";
+        var _ds_status_c = _c_leaf_dark;
+        if (_ds_state == "equip")
+        {
+            _ds_status = "Equip";
+        }
+        else if (_ds_state == "buy")
+        {
+            _ds_status = "Buy & Equip";
+        }
+        else if (_ds_short)
+        {
+            _ds_status = "Need " + string(_rug.cost - coins) + " more coins";
+            _ds_status_c = _c_accent;
+        }
+        draw_set_halign(fa_right);
+        draw_set_color(_ds_status_c);
+        draw_text(_ds_x2 - 16, _ds_low_y, _ds_status);
+    }
+
+    // Close button
+    var _dsc = food_menu_close;
+    var _dsc_lift = decor_close_hover ? 3 : 0;
+    draw_set_alpha(0.25);
+    draw_set_color(c_black);
+    draw_roundrect_ext(_dsc.x1, _dsc.y1 + 4, _dsc.x2, _dsc.y2 + 4, 16, 16, false);
+    draw_set_alpha(1);
+    draw_set_color(decor_close_hover ? _c_button_hi : _c_button);
+    draw_roundrect_ext(_dsc.x1, _dsc.y1 - _dsc_lift, _dsc.x2, _dsc.y2 - _dsc_lift, 16, 16, false);
+    draw_set_color(decor_close_hover ? _c_accent : _c_ink);
+    draw_roundrect_ext(_dsc.x1, _dsc.y1 - _dsc_lift, _dsc.x2, _dsc.y2 - _dsc_lift, 16, 16, true);
+    draw_set_color(_c_ink);
+    draw_set_halign(fa_center);
+    draw_text_transformed((_dsc.x1 + _dsc.x2) / 2, (_dsc.y1 + _dsc.y2) / 2 - _dsc_lift, "Close", 1.5, 1.5, 0);
+    draw_set_halign(fa_left);
+    draw_set_valign(fa_top);
+}
 // Reset draw state for anything drawn after this event
 draw_set_halign(fa_left);
 draw_set_valign(fa_top);
