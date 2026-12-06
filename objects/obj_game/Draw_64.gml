@@ -46,6 +46,9 @@ var _c_coin       = make_color_rgb(250, 200, 60);
 var _c_crumb      = make_color_rgb(190, 130, 70);   // Chicken Bites crumbs
 var _c_reward_bg   = make_color_rgb(222, 240, 212);  // Toy Catch reward round
 var _c_practice_bg = make_color_rgb(218, 236, 250);  // Toy Catch practice round
+var _c_danger      = make_color_rgb(178, 52, 52);    // Delete Profile text and outline
+var _c_danger_bg   = make_color_rgb(250, 222, 216);
+var _c_danger_hi   = make_color_rgb(255, 236, 232);
 
 // ---------------------------------------------------------------------------
 // Cozy room background (all screens)
@@ -152,7 +155,7 @@ draw_line_width(728, 418, 792, 418, 2);
 // ---------------------------------------------------------------------------
 // Pet (title, care and Toy Catch screens)
 // ---------------------------------------------------------------------------
-if (game_state != "instructions" && game_state != "credits")
+if (game_state != "instructions" && game_state != "credits" && game_state != "profiles")
 {
     // Position, scale, breathing and hop come from update_pet_layout() in
     // Step, the same values Toy Catch uses for catching toys
@@ -466,7 +469,7 @@ switch (game_state)
             draw_set_halign(fa_left);
             draw_set_valign(fa_top);
             var _instructions =
-                "Keep " + pet_name + " fed, happy and rested! Progress is saved automatically.\n\n" +
+                "Keep " + pet_name + " fed, happy and rested! Use Save Game to keep progress.\n\n" +
                 "Feed: " + food_paid_name + " (" + string(feed_cost) + " coins, +" + string(feed_amount) + " Fullness), or " +
                 food_free_name + " (free under " + string(feed_cost) + " coins, +" + string(free_meal_amount) + ", " +
                 string(free_meal_cooldown_seconds) + "s wait).\n" +
@@ -626,6 +629,165 @@ switch (game_state)
         draw_set_halign(fa_left);
         draw_set_valign(fa_middle);
         draw_text_ext_transformed(64, 650, _message, 20, (820 - 64 - 24) / 1.3, 1.3, 1.3, 0);
+
+        // Profile name and save status, beside Save Game and Quit
+        if (profile_active)
+        {
+            var _sv_status   = "Saved";
+            var _sv_status_c = _c_disabled_text;
+            if (save_message_timer > 0)
+            {
+                _sv_status   = save_message;
+                _sv_status_c = save_message_ok ? _c_leaf_dark : _c_accent;
+            }
+            else if (unsaved_changes)
+            {
+                _sv_status   = "Unsaved changes";
+                _sv_status_c = _c_accent;
+            }
+            var _sv_gap    = "  -  ";
+            var _sv_text_w = string_width(profile_name + _sv_gap + _sv_status);
+            var _sv_scale  = min(1.2, (850 - 324 - 28) / max(1, _sv_text_w));
+            var _sv_x1 = 324;
+            var _sv_x2 = _sv_x1 + 28 + _sv_text_w * _sv_scale;
+            draw_set_alpha(0.95);
+            draw_set_color(_c_panel);
+            draw_roundrect_ext(_sv_x1, 20, _sv_x2, 52, 14, 14, false);
+            draw_set_alpha(1);
+            draw_set_color(_c_ink);
+            draw_roundrect_ext(_sv_x1, 20, _sv_x2, 52, 14, 14, true);
+            draw_set_halign(fa_left);
+            draw_set_valign(fa_middle);
+            draw_text_transformed(_sv_x1 + 14, 36, profile_name + _sv_gap, _sv_scale, _sv_scale, 0);
+            draw_set_color(_sv_status_c);
+            draw_text_transformed(_sv_x1 + 14 + string_width(profile_name + _sv_gap) * _sv_scale, 36,
+                                  _sv_status, _sv_scale, _sv_scale, 0);
+            draw_set_color(_c_ink);
+        }
+        break;
+
+    // --- Choose Profile ----------------------------------------------------
+    case "profiles":
+        var _pp = profile_panel;
+        draw_set_alpha(0.95);
+        draw_set_color(_c_panel);
+        draw_roundrect_ext(_pp.x1, _pp.y1, _pp.x2, _pp.y2, 24, 24, false);
+        draw_set_alpha(1);
+        draw_set_color(_c_ink);
+        draw_roundrect_ext(_pp.x1, _pp.y1, _pp.x2, _pp.y2, 24, 24, true);
+
+        draw_set_halign(fa_center);
+        draw_set_valign(fa_middle);
+        draw_heading(640, _pp.y1 + 36, "Choose Profile", 2.5);
+        draw_text_transformed(640, _pp.y1 + 80, string(array_length(profile_rows)) + " of "
+                              + string(profile_max) + " profiles", 1.1, 1.1, 0);
+
+        if (array_length(profile_rows) == 0)
+        {
+            draw_text_ext_transformed(640, 320, "No profiles yet.\nClick New Profile to meet your own "
+                                      + pet_name + "!", 22, 440 / 1.3, 1.3, 1.3, 0);
+        }
+
+        for (var _pr = 0; _pr < array_length(profile_rows); _pr++)
+        {
+            var _prow   = profile_rows[_pr];
+            var _pc_y1  = profile_card_y + _pr * (profile_card_h + profile_card_gap);
+            var _pc_y2  = _pc_y1 + profile_card_h;
+            var _pc_hot = (_pr == profile_hover) && !profile_naming && !profile_deleting;
+            var _pc_sel = (_pr == profile_selected);
+
+            // Card: highlighted on hover, filled and outlined while selected,
+            // greyed out when its save cannot be read
+            if (!_prow.ok)
+            {
+                draw_set_color(_c_bar_back);
+            }
+            else
+            {
+                draw_set_color(_pc_sel ? _c_button : (_pc_hot ? _c_button_hi : c_white));
+            }
+            draw_roundrect_ext(profile_card_x1, _pc_y1, profile_card_x2, _pc_y2, 14, 14, false);
+            draw_set_color((_pc_hot || _pc_sel) ? _c_accent : _c_ink);
+            draw_roundrect_ext(profile_card_x1, _pc_y1, profile_card_x2, _pc_y2, 14, 14, true);
+            if (_pc_hot || _pc_sel)
+            {
+                draw_roundrect_ext(profile_card_x1 + 1, _pc_y1 + 1, profile_card_x2 - 1, _pc_y2 - 1, 13, 13, true);
+            }
+            if (_pc_sel)
+            {
+                draw_roundrect_ext(profile_card_x1 + 2, _pc_y1 + 2, profile_card_x2 - 2, _pc_y2 - 2, 12, 12, true);
+            }
+
+            draw_set_halign(fa_left);
+            draw_set_valign(fa_middle);
+            draw_set_color(_prow.ok ? _c_ink : _c_disabled_text);
+            draw_text_transformed(profile_card_x1 + 18, _pc_y1 + 19, _prow.name, 1.5, 1.5, 0);
+            if (_prow.ok)
+            {
+                draw_text_transformed(profile_card_x1 + 18, _pc_y1 + 42, "Stage: " + _prow.stage
+                                      + "     Coins: " + string(_prow.coins), 1.1, 1.1, 0);
+            }
+            else
+            {
+                draw_text_transformed(profile_card_x1 + 18, _pc_y1 + 42, "This save could not be read", 1.1, 1.1, 0);
+            }
+            if (_pc_sel || _pc_hot)
+            {
+                draw_set_halign(fa_right);
+                draw_set_color(_c_accent);
+                draw_text_transformed(profile_card_x2 - 18, (_pc_y1 + _pc_y2) / 2, _pc_sel ? "Selected" : "Select", 1.3, 1.3, 0);
+            }
+        }
+
+        // A problem or result from the last click (just above the buttons)
+        if (profile_message != "" && !profile_naming)
+        {
+            draw_set_halign(fa_center);
+            draw_set_valign(fa_middle);
+            draw_set_color(_c_accent);
+            draw_text_transformed(640, 504, profile_message, 1.1, 1.1, 0);
+        }
+
+        // Load Profile and New Profile, then Back and Delete Profile. Delete
+        // uses a red style so it is never mistaken for Load.
+        var _pf_sel_ok = (profile_selected >= 0 && profile_selected < array_length(profile_rows)
+                          && profile_rows[profile_selected].ok);
+        var _pf_buttons = [
+            { b: profile_load_button,   label: "Load Profile",   hot: (profile_button_hover == "load"),
+              enabled: _pf_sel_ok, danger: false },
+            { b: profile_new_button,    label: "New Profile",    hot: (profile_button_hover == "new"),
+              enabled: (array_length(profile_rows) < profile_max), danger: false },
+            { b: profile_back_button,   label: "Back",           hot: (profile_button_hover == "back"),
+              enabled: true, danger: false },
+            { b: profile_delete_button, label: "Delete Profile", hot: (profile_button_hover == "delete"),
+              enabled: (profile_selected >= 0 && profile_selected < array_length(profile_rows)), danger: true }
+        ];
+        draw_set_halign(fa_center);
+        draw_set_valign(fa_middle);
+        for (var _pfb = 0; _pfb < array_length(_pf_buttons); _pfb++)
+        {
+            var _pfs  = _pf_buttons[_pfb];
+            var _pfr  = _pfs.b;
+            var _pf_hot  = _pfs.hot && _pfs.enabled && !profile_naming && !profile_deleting;
+            var _pf_lift = _pf_hot ? 3 : 0;
+            var _pf_face = _pfs.danger ? (_pf_hot ? _c_danger_hi : _c_danger_bg) : (_pf_hot ? _c_button_hi : _c_button);
+            var _pf_line = _pfs.danger ? _c_danger : (_pf_hot ? _c_accent : _c_ink);
+            draw_set_alpha(_pfs.enabled ? 0.25 : 0.1);
+            draw_set_color(c_black);
+            draw_roundrect_ext(_pfr.x1, _pfr.y1 + 4, _pfr.x2, _pfr.y2 + 4, 16, 16, false);
+            draw_set_alpha(1);
+            draw_set_color(!_pfs.enabled ? _c_bar_back : _pf_face);
+            draw_roundrect_ext(_pfr.x1, _pfr.y1 - _pf_lift, _pfr.x2, _pfr.y2 - _pf_lift, 16, 16, false);
+            draw_set_color(!_pfs.enabled ? _c_disabled_text : _pf_line);
+            draw_roundrect_ext(_pfr.x1, _pfr.y1 - _pf_lift, _pfr.x2, _pfr.y2 - _pf_lift, 16, 16, true);
+            if (_pf_hot)
+            {
+                draw_roundrect_ext(_pfr.x1 + 1, _pfr.y1 - _pf_lift + 1, _pfr.x2 - 1, _pfr.y2 - _pf_lift - 1, 15, 15, true);
+            }
+            draw_set_color(!_pfs.enabled ? _c_disabled_text : (_pfs.danger ? _c_danger : _c_ink));
+            draw_text_transformed((_pfr.x1 + _pfr.x2) / 2, (_pfr.y1 + _pfr.y2) / 2 - _pf_lift, _pfs.label, 1.5, 1.5, 0);
+        }
+        draw_set_color(_c_ink);
         break;
 
     // --- Toy Catch: ready screen -------------------------------------------
@@ -1466,6 +1628,182 @@ if (decor_open && game_state == "care")
     draw_set_halign(fa_left);
     draw_set_valign(fa_top);
 }
+
+// ---------------------------------------------------------------------------
+// Overlay buttons for the New Profile box and the leave prompt. Each entry is
+// { b: rectangle, label, hot, enabled }; filled in by the panels below.
+// ---------------------------------------------------------------------------
+var _ov_buttons = [];
+
+// ---------------------------------------------------------------------------
+// New Profile: type a name, then Create (or Enter) / Cancel (or Esc)
+// ---------------------------------------------------------------------------
+if (game_state == "profiles" && profile_naming)
+{
+    draw_set_alpha(0.4);
+    draw_set_color(c_black);
+    draw_rectangle(0, 0, gui_width, gui_height, false);
+    draw_set_alpha(1);
+
+    var _np = profile_name_panel;
+    draw_set_color(_c_panel);
+    draw_roundrect_ext(_np.x1, _np.y1, _np.x2, _np.y2, 24, 24, false);
+    draw_set_color(_c_ink);
+    draw_roundrect_ext(_np.x1, _np.y1, _np.x2, _np.y2, 24, 24, true);
+    draw_set_halign(fa_center);
+    draw_set_valign(fa_middle);
+    draw_heading(640, _np.y1 + 40, "New Profile", 2.2);
+
+    // Name box with a blinking caret, or a hint while it is empty
+    var _nb = profile_name_box;
+    var _nb_y = (_nb.y1 + _nb.y2) / 2;
+    draw_set_color(c_white);
+    draw_roundrect_ext(_nb.x1, _nb.y1, _nb.x2, _nb.y2, 12, 12, false);
+    draw_set_color(_c_accent);
+    draw_roundrect_ext(_nb.x1, _nb.y1, _nb.x2, _nb.y2, 12, 12, true);
+    draw_roundrect_ext(_nb.x1 + 1, _nb.y1 + 1, _nb.x2 - 1, _nb.y2 - 1, 11, 11, true);
+    draw_set_halign(fa_left);
+    if (profile_new_name == "")
+    {
+        draw_set_color(_c_disabled_text);
+        draw_text_transformed(_nb.x1 + 16, _nb_y, "Type a name for this profile", 1.3, 1.3, 0);
+    }
+    else
+    {
+        draw_set_color(_c_ink);
+        draw_text_transformed(_nb.x1 + 16, _nb_y, profile_new_name, 1.5, 1.5, 0);
+    }
+    if ((current_time div 500) mod 2 == 0)
+    {
+        var _caret_x = _nb.x1 + 16 + string_width(profile_new_name) * 1.5 + 2;
+        draw_set_color(_c_ink);
+        draw_line_width(_caret_x, _nb_y - 13, _caret_x, _nb_y + 13, 2);
+    }
+
+    draw_set_halign(fa_center);
+    draw_set_color(_c_ink);
+    draw_text_transformed(640, _nb.y2 + 20, "Letters, numbers, spaces, - and '   ("
+                          + string(string_length(profile_new_name)) + "/" + string(profile_name_max) + ")", 1, 1, 0);
+    if (profile_message != "")
+    {
+        draw_set_color(_c_accent);
+        draw_text_transformed(640, _nb.y2 + 46, profile_message, 1.1, 1.1, 0);
+    }
+
+    _ov_buttons = [
+        { b: profile_create_button, label: "Create", hot: (profile_button_hover == "create"),
+          enabled: (string_trim(profile_new_name) != "") },
+        { b: profile_cancel_button, label: "Cancel", hot: (profile_button_hover == "cancel"), enabled: true }
+    ];
+}
+
+// ---------------------------------------------------------------------------
+// Delete Profile confirmation: Cancel is the default (Enter or Esc)
+// ---------------------------------------------------------------------------
+if (game_state == "profiles" && profile_deleting
+    && profile_selected >= 0 && profile_selected < array_length(profile_rows))
+{
+    draw_set_alpha(0.4);
+    draw_set_color(c_black);
+    draw_rectangle(0, 0, gui_width, gui_height, false);
+    draw_set_alpha(1);
+
+    var _dlp = profile_delete_panel;
+    draw_set_color(_c_panel);
+    draw_roundrect_ext(_dlp.x1, _dlp.y1, _dlp.x2, _dlp.y2, 24, 24, false);
+    draw_set_color(_c_danger);
+    draw_roundrect_ext(_dlp.x1, _dlp.y1, _dlp.x2, _dlp.y2, 24, 24, true);
+    draw_roundrect_ext(_dlp.x1 + 1, _dlp.y1 + 1, _dlp.x2 - 1, _dlp.y2 - 1, 23, 23, true);
+
+    draw_set_halign(fa_center);
+    draw_set_valign(fa_middle);
+    var _del_title = "Delete " + profile_rows[profile_selected].name + "?";
+    var _del_scale = min(2, (_dlp.x2 - _dlp.x1 - 48) / max(1, string_width(_del_title)));
+    draw_text_transformed(640, _dlp.y1 + 48, _del_title, _del_scale, _del_scale, 0);
+    draw_set_color(_c_ink);
+    draw_text_ext_transformed(640, _dlp.y1 + 140, "This profile's " + pet_name + ", progress, coins and rugs "
+        + "will be permanently removed. This cannot be undone.", 22, 400 / 1.2, 1.2, 1.2, 0);
+
+    _ov_buttons = [
+        { b: profile_del_cancel_button, label: "Cancel", hot: (profile_button_hover == "del_cancel"),
+          enabled: true, is_default: true },
+        { b: profile_del_yes_button, label: "Delete Profile", hot: (profile_button_hover == "del_yes"),
+          enabled: true, danger: true }
+    ];
+}
+
+// ---------------------------------------------------------------------------
+// Leave prompt: unsaved changes when quitting or returning to Profiles
+// ---------------------------------------------------------------------------
+if (leave_prompt_open)
+{
+    draw_set_alpha(0.4);
+    draw_set_color(c_black);
+    draw_rectangle(0, 0, gui_width, gui_height, false);
+    draw_set_alpha(1);
+
+    var _lp = leave_panel;
+    draw_set_color(_c_panel);
+    draw_roundrect_ext(_lp.x1, _lp.y1, _lp.x2, _lp.y2, 24, 24, false);
+    draw_set_color(_c_ink);
+    draw_roundrect_ext(_lp.x1, _lp.y1, _lp.x2, _lp.y2, 24, 24, true);
+    draw_set_halign(fa_center);
+    draw_set_valign(fa_middle);
+    draw_heading(640, _lp.y1 + 40, "Unsaved Changes", 2.2);
+
+    var _lp_quit = (leave_prompt_kind == "quit");
+    var _lp_body = profile_name + " has progress that is not saved yet.\n"
+        + (_lp_quit ? "Save before quitting?" : "Save before returning to Profiles?");
+    draw_text_ext_transformed(640, _lp.y1 + 112, _lp_body, 22, 420 / 1.2, 1.2, 1.2, 0);
+    if (leave_prompt_error)
+    {
+        draw_set_color(_c_accent);
+        draw_text_ext_transformed(640, _lp.y1 + 168, "Save failed. Your last save was kept.\n"
+            + "Try again, or leave without saving.", 18, 440, 1, 1, 0);
+        draw_set_color(_c_ink);
+    }
+
+    var _lp_labels = _lp_quit
+        ? ["Save & Quit",   "Quit Without Saving",   "Cancel"]
+        : ["Save & Return", "Return Without Saving", "Cancel"];
+    _ov_buttons = [];
+    for (var _lpb = 0; _lpb < array_length(leave_buttons); _lpb++)
+    {
+        array_push(_ov_buttons, { b: leave_buttons[_lpb], label: _lp_labels[_lpb],
+                                  hot: (_lpb == leave_prompt_hover), enabled: true });
+    }
+}
+
+// Buttons of whichever overlay is open, in the same style as screen buttons
+draw_set_halign(fa_center);
+draw_set_valign(fa_middle);
+for (var _ovb = 0; _ovb < array_length(_ov_buttons); _ovb++)
+{
+    var _ovs  = _ov_buttons[_ovb];
+    var _ovr  = _ovs.b;
+    var _ov_hot  = _ovs.hot && _ovs.enabled;
+    var _ov_lift = _ov_hot ? 3 : 0;
+    var _ov_danger  = (_ovs[$ "danger"] ?? false);
+    var _ov_default = (_ovs[$ "is_default"] ?? false);   // keyboard default: always outlined
+    var _ov_face = _ov_danger ? (_ov_hot ? _c_danger_hi : _c_danger_bg) : (_ov_hot ? _c_button_hi : _c_button);
+    var _ov_line = _ov_danger ? _c_danger : ((_ov_hot || _ov_default) ? _c_accent : _c_ink);
+    draw_set_alpha(_ovs.enabled ? 0.25 : 0.1);
+    draw_set_color(c_black);
+    draw_roundrect_ext(_ovr.x1, _ovr.y1 + 4, _ovr.x2, _ovr.y2 + 4, 16, 16, false);
+    draw_set_alpha(1);
+    draw_set_color(!_ovs.enabled ? _c_bar_back : _ov_face);
+    draw_roundrect_ext(_ovr.x1, _ovr.y1 - _ov_lift, _ovr.x2, _ovr.y2 - _ov_lift, 16, 16, false);
+    draw_set_color(!_ovs.enabled ? _c_disabled_text : _ov_line);
+    draw_roundrect_ext(_ovr.x1, _ovr.y1 - _ov_lift, _ovr.x2, _ovr.y2 - _ov_lift, 16, 16, true);
+    if (_ov_hot || (_ov_default && _ovs.enabled))
+    {
+        draw_roundrect_ext(_ovr.x1 + 1, _ovr.y1 - _ov_lift + 1, _ovr.x2 - 1, _ovr.y2 - _ov_lift - 1, 15, 15, true);
+    }
+    draw_set_color(!_ovs.enabled ? _c_disabled_text : (_ov_danger ? _c_danger : _c_ink));
+    var _ov_scale = min(1.5, (_ovr.x2 - _ovr.x1 - 24) / max(1, string_width(_ovs.label)));
+    draw_text_transformed((_ovr.x1 + _ovr.x2) / 2, (_ovr.y1 + _ovr.y2) / 2 - _ov_lift, _ovs.label, _ov_scale, _ov_scale, 0);
+}
+
 // Reset draw state for anything drawn after this event
 draw_set_halign(fa_left);
 draw_set_valign(fa_top);

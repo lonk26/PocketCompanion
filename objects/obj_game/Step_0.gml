@@ -5,23 +5,28 @@
 // ---------------------------------------------------------------------------
 var _dt = min(delta_time / 1000000, max_step_seconds);
 
-anim_time     += _dt;
-hop_timer      = max(0, hop_timer - _dt);
-reaction_timer = max(0, reaction_timer - _dt);
+anim_time += _dt;
 
-// Cooldowns keep counting on every screen, menus included, while the game
-// is open. They are saved as "seconds left", so they pause while it is closed.
-toy_cooldown_timer       = max(0, toy_cooldown_timer - _dt);
-free_meal_cooldown_timer = max(0, free_meal_cooldown_timer - _dt);
-// Short care cooldowns (not saved)
-feed_cooldown_timer = max(0, feed_cooldown_timer - _dt);
-pet_cooldown_timer  = max(0, pet_cooldown_timer  - _dt);
-rest_cooldown_timer = max(0, rest_cooldown_timer - _dt);
+// Care timers stand still while the Save & Quit / Save & Return prompt is open
+if (!leave_prompt_open)
+{
+    hop_timer      = max(0, hop_timer - _dt);
+    reaction_timer = max(0, reaction_timer - _dt);
+
+    // Cooldowns keep counting on every screen, menus included, while the game
+    // is open. They are saved as "seconds left", so they pause while it is closed.
+    toy_cooldown_timer       = max(0, toy_cooldown_timer - _dt);
+    free_meal_cooldown_timer = max(0, free_meal_cooldown_timer - _dt);
+    // Short care cooldowns (not saved)
+    feed_cooldown_timer = max(0, feed_cooldown_timer - _dt);
+    pet_cooldown_timer  = max(0, pet_cooldown_timer  - _dt);
+    rest_cooldown_timer = max(0, rest_cooldown_timer - _dt);
+}
+save_message_timer = max(0, save_message_timer - _dt);
 
 // ---------------------------------------------------------------------------
 // Button labels and availability that depend on the current state
 // ---------------------------------------------------------------------------
-screen_buttons.title[0].label = has_save ? "Continue" : "Play";
 
 var _care_buttons = screen_buttons.care;
 var _feed_button = _care_buttons[0];
@@ -105,7 +110,65 @@ celebration_open = (game_state == "care"
 // through to the care controls underneath
 var _modal = (debug_mode && debug_panel_open);
 
-if (_modal)
+if (leave_prompt_open)
+{
+    // Save & Quit (or Save & Return) / ... Without Saving / Cancel. The prompt
+    // takes all input, so nothing behind it can be clicked.
+    hover_action = "";
+    leave_prompt_hover = -1;
+    for (var _lb = 0; _lb < array_length(leave_buttons); _lb++)
+    {
+        var _lbtn = leave_buttons[_lb];
+        if (point_in_rectangle(_mx, _my, _lbtn.x1, _lbtn.y1, _lbtn.x2, _lbtn.y2))
+        {
+            leave_prompt_hover = _lb;
+            hover_action = "leave_prompt";   // hand cursor
+            break;
+        }
+    }
+
+    var _leave_choice = "";
+    if (keyboard_check_pressed(vk_escape))
+    {
+        _leave_choice = "cancel";
+    }
+    else if (leave_prompt_hover >= 0 && mouse_check_button_pressed(mb_left))
+    {
+        _leave_choice = leave_buttons[leave_prompt_hover].choice;
+    }
+
+    switch (_leave_choice)
+    {
+        case "save":
+            if (save_game())
+            {
+                leave_now(leave_prompt_kind);
+            }
+            else
+            {
+                // Stay in the game: the player can retry or leave without saving
+                leave_prompt_error = true;
+                show_save_message("Save failed. Your last save was kept.", false);
+            }
+            break;
+
+        case "discard":
+            // Nothing is written; the profile's last save stays as it was
+            leave_now(leave_prompt_kind);
+            break;
+
+        case "cancel":
+            leave_prompt_open  = false;
+            leave_prompt_error = false;
+            break;
+    }
+    if (!leave_prompt_open)
+    {
+        hover_action = "";
+        leave_prompt_hover = -1;
+    }
+}
+else if (_modal)
 {
     hover_action = "";
     debug_hover_index = -1;
@@ -191,19 +254,26 @@ if (_modal)
                     break;
 
                 case "dbg_reset_yes":
-                    // Debug runs only, and only ever the debug save file:
-                    // save_game() writes pocket_companion_save_debug.tmp and
-                    // swaps it in as pocket_companion_save_debug.json, so the
-                    // old Adult state is replaced on disk right away.
+                    // Debug runs only, and only ever the open debug profile's
+                    // file (pocket_companion_debug_profile_<id>.json). This
+                    // confirmed reset is written right away, so the old Adult
+                    // state is replaced on disk.
                     debug_reset_confirm = false;
-                    if (debug_mode && save_file_name == "pocket_companion_save_debug.json"
-                        && save_temp_name == "pocket_companion_save_debug.tmp")
+                    if (debug_mode && profile_active
+                        && string_pos("pocket_companion_debug_", save_file_name) == 1)
                     {
                         new_game_state();
                         debug_values = [start_stat, start_stat, start_stat];
                         debug_panel_open = false;
                         debug_drag_row = -1;
-                        save_game();
+                        if (save_game())
+                        {
+                            show_save_message("Game saved", true);
+                        }
+                        else
+                        {
+                            show_save_message("Save failed. Your last save was kept.", false);
+                        }
                         set_reaction("Debug save reset. " + pet_name + " is a Baby again!", "happy", true);
                         show_debug_message("Pocket Companion: debug save reset to a new game");
                     }
@@ -433,6 +503,199 @@ else if (celebration_open)
         _save_now = true;
     }
 }
+else if (game_state == "profiles")
+{
+    // Choose Profile screen, with the New Profile name box on top while open
+    hover_action = "";
+    profile_hover = -1;
+    profile_button_hover = "";
+
+    if (profile_naming)
+    {
+        // keyboard_string collects typing (and handles Backspace and key
+        // repeat). Only letters, digits, spaces, - and ' are kept, up to
+        // profile_name_max characters.
+        var _typed = keyboard_string;
+        var _clean = "";
+        for (var _ci = 1; _ci <= string_length(_typed); _ci++)
+        {
+            var _ch = string_char_at(_typed, _ci);
+            var _code = ord(_ch);
+            var _allowed = (_code >= ord("A") && _code <= ord("Z"))
+                        || (_code >= ord("a") && _code <= ord("z"))
+                        || (_code >= ord("0") && _code <= ord("9"))
+                        || _ch == " " || _ch == "-" || _ch == "'";
+            if (_allowed && string_length(_clean) < profile_name_max)
+            {
+                _clean += _ch;
+            }
+        }
+        profile_new_name = _clean;
+        if (keyboard_string != _clean)
+        {
+            keyboard_string = _clean;
+        }
+
+        var _trimmed_name = string_trim(profile_new_name);
+        var _pcb = profile_create_button;
+        var _pxb = profile_cancel_button;
+        if (_trimmed_name != "" && point_in_rectangle(_mx, _my, _pcb.x1, _pcb.y1, _pcb.x2, _pcb.y2))
+        {
+            profile_button_hover = "create";
+        }
+        else if (point_in_rectangle(_mx, _my, _pxb.x1, _pxb.y1, _pxb.x2, _pxb.y2))
+        {
+            profile_button_hover = "cancel";
+        }
+        if (profile_button_hover != "")
+        {
+            hover_action = "profile_ui";   // hand cursor
+        }
+
+        var _click = mouse_check_button_pressed(mb_left);
+        if (keyboard_check_pressed(vk_escape) || (_click && profile_button_hover == "cancel"))
+        {
+            profile_naming = false;
+            profile_message = "";
+            keyboard_string = "";
+        }
+        else if (_trimmed_name != "" && (keyboard_check_pressed(vk_enter) || (_click && profile_button_hover == "create")))
+        {
+            if (profile_create(_trimmed_name))
+            {
+                profile_naming = false;
+                profile_message = "";
+                keyboard_string = "";
+            }
+            else
+            {
+                profile_message = "Could not create the profile. Please try again.";
+            }
+        }
+    }
+    else if (profile_deleting)
+    {
+        // Delete confirmation. Cancel is the default: Esc or Enter cancel,
+        // and only a click on Delete Profile deletes.
+        var _dcb = profile_del_cancel_button;
+        var _dyb = profile_del_yes_button;
+        if (point_in_rectangle(_mx, _my, _dcb.x1, _dcb.y1, _dcb.x2, _dcb.y2))
+        {
+            profile_button_hover = "del_cancel";
+            hover_action = "profile_ui";
+        }
+        else if (point_in_rectangle(_mx, _my, _dyb.x1, _dyb.y1, _dyb.x2, _dyb.y2))
+        {
+            profile_button_hover = "del_yes";
+            hover_action = "profile_ui";
+        }
+
+        var _del_click = mouse_check_button_pressed(mb_left);
+        if (keyboard_check_pressed(vk_escape) || keyboard_check_pressed(vk_enter)
+            || (_del_click && profile_button_hover == "del_cancel")
+            || profile_selected < 0 || profile_selected >= array_length(profile_rows))
+        {
+            profile_deleting = false;
+        }
+        else if (_del_click && profile_button_hover == "del_yes")
+        {
+            profile_deleting = false;
+            var _del_name  = profile_rows[profile_selected].name;
+            var _del_error = profile_delete(profile_rows[profile_selected].id);
+            // The list is rebuilt from what is saved, success or not
+            profiles_refresh();
+            profile_message = (_del_error == "") ? "\"" + _del_name + "\" was deleted." : _del_error;
+        }
+        if (!profile_deleting)
+        {
+            hover_action = "";
+            profile_button_hover = "";
+        }
+    }
+    else
+    {
+        var _row_count = array_length(profile_rows);
+        if (profile_selected >= _row_count)
+        {
+            profile_selected = -1;
+        }
+        var _sel_ok = (profile_selected >= 0) && profile_rows[profile_selected].ok;
+        for (var _pr = 0; _pr < _row_count; _pr++)
+        {
+            var _card_top = profile_card_y + _pr * (profile_card_h + profile_card_gap);
+            if (point_in_rectangle(_mx, _my, profile_card_x1, _card_top, profile_card_x2, _card_top + profile_card_h))
+            {
+                profile_hover = _pr;
+                hover_action = "profile_ui";
+                break;
+            }
+        }
+        // Load needs a readable selected profile; Delete any selected profile
+        var _pf_hits = [
+            { name: "load",   r: profile_load_button,   on: _sel_ok },
+            { name: "new",    r: profile_new_button,    on: true },
+            { name: "back",   r: profile_back_button,   on: true },
+            { name: "delete", r: profile_delete_button, on: (profile_selected >= 0) }
+        ];
+        for (var _ph = 0; _ph < array_length(_pf_hits); _ph++)
+        {
+            var _phr = _pf_hits[_ph].r;
+            if (_pf_hits[_ph].on && point_in_rectangle(_mx, _my, _phr.x1, _phr.y1, _phr.x2, _phr.y2))
+            {
+                profile_button_hover = _pf_hits[_ph].name;
+                hover_action = "profile_ui";
+                break;
+            }
+        }
+
+        var _pf_click = mouse_check_button_pressed(mb_left);
+        if (keyboard_check_pressed(vk_escape))
+        {
+            game_state = "title";
+        }
+        else if ((_pf_click && profile_button_hover == "load") || (_sel_ok && keyboard_check_pressed(vk_enter)))
+        {
+            var _pick = profile_rows[profile_selected];
+            if (!profile_open(_pick.id, _pick.name))
+            {
+                profile_message = "\"" + _pick.name + "\" could not be loaded.";
+            }
+        }
+        else if (_pf_click)
+        {
+            if (profile_hover >= 0)
+            {
+                // Clicking a card only selects it
+                profile_selected = profile_hover;
+                profile_message = "";
+            }
+            else if (profile_button_hover == "delete")
+            {
+                profile_deleting = true;
+                profile_message = "";
+                hover_action = "";
+            }
+            else if (profile_button_hover == "new")
+            {
+                if (_row_count >= profile_max)
+                {
+                    profile_message = "You can have up to " + string(profile_max) + " profiles.";
+                }
+                else
+                {
+                    profile_naming = true;
+                    profile_new_name = "";
+                    profile_message = "";
+                    keyboard_string = "";
+                }
+            }
+            else if (profile_button_hover == "back")
+            {
+                game_state = "title";
+            }
+        }
+    }
+}
 else
 {
     if (keyboard_check_pressed(vk_escape))
@@ -455,18 +718,12 @@ switch (_action)
 {
     // --- Title menu --------------------------------------------------------
     case "start":
-        // Play on a fresh install, Continue when a save was loaded. Either
-        // way the session resumes in the care room with no active minigame.
-        game_state = "care";
-        if (has_save)
-        {
-            set_reaction(pet_name + " is happy you came back!", "happy", true);
-        }
-        else
-        {
-            set_reaction(pet_name + " wiggles happily to see you!", "happy", true);
-        }
-        autosave_timer = autosave_interval;
+        // Play opens Choose Profile; each profile is read fresh from disk
+        profiles_refresh();
+        profile_message = "";
+        profile_naming = false;
+        profile_deleting = false;
+        game_state = "profiles";
         break;
 
     case "instructions":
@@ -478,7 +735,7 @@ switch (_action)
         break;
 
     case "quit":
-        save_game();
+        // Title screen: no profile is open here, so there is nothing to save
         game_end();
         break;
 
@@ -590,10 +847,34 @@ switch (_action)
         }
         break;
 
-    case "menu":
-        // Pet state is kept for the session and saved to disk
-        game_state = "title";
-        _save_now = true;
+    case "save_game":
+        // The only way progress reaches the disk during play
+        if (save_game())
+        {
+            show_save_message("Game saved", true);
+        }
+        else
+        {
+            show_save_message("Save failed. Your last save was kept.", false);
+        }
+        break;
+
+    case "profiles":
+    case "care_quit":
+        // With unsaved changes, ask first; otherwise leave straight away
+        var _leave_kind = (_action == "care_quit") ? "quit" : "profiles";
+        if (unsaved_changes || state_signature() != saved_signature)
+        {
+            unsaved_changes    = true;
+            leave_prompt_open  = true;
+            leave_prompt_kind  = _leave_kind;
+            leave_prompt_error = false;
+            leave_prompt_hover = -1;
+        }
+        else
+        {
+            leave_now(_leave_kind);
+        }
         break;
 
     // --- Toy Catch ---------------------------------------------------------
@@ -782,7 +1063,8 @@ if (game_state == "toy_play" && _state_before == "toy_play")
 // (paused on the menus, during Toy Catch, while Test Stats, the Food Menu or the
 // Decor Shop is open and during the Adult celebration)
 // ---------------------------------------------------------------------------
-var _care_running = (game_state == "care" && !debug_panel_open && !celebration_open && !food_menu_open && !decor_open);
+var _care_running = (game_state == "care" && !debug_panel_open && !celebration_open && !food_menu_open && !decor_open
+    && !leave_prompt_open);
 if (_care_running)
 {
     var _happiness_rate = happiness_decay;
@@ -793,13 +1075,6 @@ if (_care_running)
     fullness  = clamp(fullness  - fullness_decay * _dt, stat_min, stat_max);
     happiness = clamp(happiness - _happiness_rate * _dt, stat_min, stat_max);
     energy    = clamp(energy    - energy_decay   * _dt, stat_min, stat_max);
-
-    // Periodic save so closing the window loses at most a few seconds
-    autosave_timer -= _dt;
-    if (autosave_timer <= 0)
-    {
-        _save_now = true;
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -854,9 +1129,16 @@ pet_stage = growth_stage_names[growth_stage_index(growth_seconds)];
 // Critical hunger: any feeding raises Fullness above 0 and clears it
 is_starving = (fullness <= 0);
 
-if (_save_now)
+// Manual saves only: care actions, rewards, purchases and growth stay in
+// memory and mark the profile as changed until the player clicks Save Game.
+// Needs drifting and growth time count too, once they change the summary.
+if (_save_now && profile_active)
 {
-    save_game();
+    unsaved_changes = true;
+}
+if (profile_active && !unsaved_changes && state_signature() != saved_signature)
+{
+    unsaved_changes = true;
 }
 
 // ---------------------------------------------------------------------------

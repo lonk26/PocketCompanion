@@ -397,7 +397,10 @@ screen_buttons = {
         { label: "Pet",  action: "pet",  x1: 890, y1: 428, x2: 1220, y2: 476 },
         { label: "Rest", action: "rest", x1: 890, y1: 486, x2: 1220, y2: 534 },
         { label: "Play", action: "play", x1: 890, y1: 544, x2: 1220, y2: 592 },
-        { label: "Menu", action: "menu", x1: 1060, y1: 610, x2: 1220, y2: 658 },
+        { label: "Profiles", action: "profiles", x1: 1060, y1: 610, x2: 1220, y2: 658 },
+        // Save Game and Quit, top left of the room, with the save status beside them
+        { label: "Save Game", action: "save_game", x1: 40, y1: 16, x2: 200, y2: 56 },
+        { label: "Quit", action: "care_quit", x1: 210, y1: 16, x2: 310, y2: 56 },
         // Decor Shop, sharing the bottom row with Menu
         { label: "Decor", action: "decor_open", x1: 890, y1: 610, x2: 1050, y2: 658 },
         // Food Menu: small square to the right of quick feed, drawn as a
@@ -411,6 +414,7 @@ screen_buttons = {
         { label: "Back to Mochi", action: "toy_cancel", x1: 640, y1: 480, x2: 880, y2: 534 }
     ],
     toy_play: [],
+    profiles: [],
     toy_results: [
         { label: "Back to Mochi", action: "toy_done", x1: 510, y1: 480, x2: 750, y2: 534 }
     ]
@@ -427,7 +431,7 @@ screen_buttons = {
 if (debug_mode)
 {
     array_push(screen_buttons.care,
-        { label: "Test Stats", action: "dbg_open", x1: 40, y1: 16, x2: 220, y2: 60 });
+        { label: "Test Stats", action: "dbg_open", x1: 40, y1: 66, x2: 200, y2: 106 });
 }
 
 debug_panel_open  = false;
@@ -891,27 +895,170 @@ decor_open        = false;
 decor_hover       = -1;     // card under the mouse (clickable cards only), or -1
 decor_close_hover = false;
 // ---------------------------------------------------------------------------
-// Local save (GameMaker's normal save area for this game)
+// Local profiles and manual saves (GameMaker's normal save area)
 // ---------------------------------------------------------------------------
-save_version   = 3;         // 2 adds growth, 3 adds rugs; versions 1 and 2 still load
-save_file_name = "pocket_companion_save.json";
-save_temp_name = "pocket_companion_save.tmp";
-if (debug_mode)
+// Each profile has a stable id ("p1", "p2", ...) that names its save file.
+// The display name lives only inside the profile list, never in a file name.
+// Gameplay changes stay in memory until the player chooses Save Game (or Save
+// & Quit / Save & Return). Debug runs (F6) use their own list and files.
+save_version = 3;           // 2 adds growth, 3 adds rugs; versions 1 and 2 still load
+save_prefix  = debug_mode ? "pocket_companion_debug_" : "pocket_companion_";
+profile_index_file = save_prefix + "profiles.json";
+profile_index_temp = save_prefix + "profiles.tmp";
+profile_max        = 5;     // fits the Choose Profile screen
+profile_name_max   = 16;
+profile_index      = { version: 1, next_id: 1, legacy_imported: false, profiles: [] };
+profile_rows       = [];    // what the Choose Profile screen lists (name, stage, coins)
+
+// The single save from before profiles. It is imported once as
+// "Original Mochi"; the file itself is never changed, and a backup copy is
+// made before importing.
+legacy_file_name   = debug_mode ? "pocket_companion_save_debug.json" : "pocket_companion_save.json";
+legacy_temp_name   = debug_mode ? "pocket_companion_save_debug.tmp"  : "pocket_companion_save.tmp";
+legacy_backup_name = debug_mode ? "pocket_companion_save_debug_backup.json" : "pocket_companion_save_backup.json";
+
+// The profile being played; save_game and load_game use these file names
+profile_active = false;
+profile_id     = "";
+profile_name   = "";
+save_file_name = "";
+save_temp_name = "";
+
+// Unsaved changes: set by gameplay changes, cleared by a successful save
+unsaved_changes    = false;
+saved_signature    = "";    // state_signature() at the last save or load
+save_message       = "";    // "Game saved" or a save error, shown briefly
+save_message_ok    = true;
+save_message_timer = 0;
+
+profile_file_for = function(_id)
 {
-    // Debug runs (F6) use their own save, so testing extreme values or a
-    // corrupt file never touches the normal save
-    save_file_name = "pocket_companion_save_debug.json";
-    save_temp_name = "pocket_companion_save_debug.tmp";
-}
-has_save       = false;     // true when a valid save exists on disk
+    return save_prefix + "profile_" + _id + ".json";
+};
+profile_temp_for = function(_id)
+{
+    return save_prefix + "profile_" + _id + ".tmp";
+};
 
-autosave_interval = 10;     // seconds between saves while caring for Mochi
-autosave_timer    = autosave_interval;
+// Write a struct as JSON. The data goes to the temporary file first and is
+// read back and compared before it replaces the real file, so a failed write
+// always leaves the previous file (the last checkpoint) as it was.
+json_write_file = function(_data, _file, _temp)
+{
+    var _ok = false;
+    try
+    {
+        var _json = json_stringify(_data);
+        var _buffer = buffer_create(string_byte_length(_json) + 1, buffer_fixed, 1);
+        buffer_write(_buffer, buffer_string, _json);
+        buffer_save(_buffer, _temp);
+        buffer_delete(_buffer);
 
-// Write the session to disk. Writes a temporary file first, then swaps it in,
-// so a failed write cannot leave a half-written save behind.
+        var _back = "";
+        if (file_exists(_temp))
+        {
+            var _check = buffer_load(_temp);
+            if (buffer_exists(_check))
+            {
+                if (buffer_get_size(_check) > 0)
+                {
+                    _back = buffer_read(_check, buffer_string);
+                }
+                buffer_delete(_check);
+            }
+        }
+
+        if (_back == _json)
+        {
+            if (file_exists(_file))
+            {
+                file_delete(_file);
+            }
+            _ok = file_rename(_temp, _file);
+            if (!_ok && !file_exists(_file))
+            {
+                // The rename failed after the old file was removed: the
+                // checked copy is still in the temporary file, so copy it
+                _ok = file_copy(_temp, _file);
+            }
+        }
+        else if (file_exists(_temp) && file_exists(_file))
+        {
+            file_delete(_temp);     // a bad copy; the real file is untouched
+        }
+    }
+    catch (_error)
+    {
+        show_debug_message("Pocket Companion: write failed for " + _file + ": " + string(_error));
+        _ok = false;
+    }
+    return _ok;
+};
+
+// Read a JSON struct, falling back to the temporary file when only that one
+// exists (a write interrupted between removing and renaming). Returns
+// undefined when there is nothing valid to read.
+json_read_file = function(_file, _temp)
+{
+    var _path = file_exists(_file) ? _file : _temp;
+    if (!file_exists(_path))
+    {
+        return undefined;
+    }
+    var _data = undefined;
+    try
+    {
+        var _buffer = buffer_load(_path);
+        if (buffer_exists(_buffer))
+        {
+            var _json = "";
+            if (buffer_get_size(_buffer) > 0)
+            {
+                _json = buffer_read(_buffer, buffer_string);
+            }
+            buffer_delete(_buffer);
+            _data = json_parse(_json);
+        }
+    }
+    catch (_error)
+    {
+        show_debug_message("Pocket Companion: could not read " + _path + ": " + string(_error));
+        _data = undefined;
+    }
+    return is_struct(_data) ? _data : undefined;
+};
+
+// A short summary of the saved state. When it differs from the summary at
+// the last save, there is unsaved progress (needs and growth count once a
+// whole point or second has changed; timers alone do not).
+state_signature = function()
+{
+    var _sig = string(coins) + "|" + string(round(fullness)) + "|" + string(round(happiness))
+        + "|" + string(round(energy)) + "|" + string(floor(growth_seconds))
+        + "|" + string(adult_celebration_dismissed) + "|" + string(rug_equipped) + "|";
+    for (var _si = 0; _si < array_length(rug_owned); _si++)
+    {
+        _sig += rug_owned[_si] ? "1" : "0";
+    }
+    return _sig;
+};
+
+// Show "Game saved" or a save problem for a few seconds
+show_save_message = function(_text, _ok)
+{
+    save_message       = _text;
+    save_message_ok    = _ok;
+    save_message_timer = _ok ? 2.5 : 5;
+};
+
+// Write the current profile to disk. Returns true on success; on failure the
+// previous save file is left exactly as it was.
 save_game = function()
 {
+    if (save_file_name == "")
+    {
+        return false;
+    }
     // Owned rugs are saved by id (the free Classic Rug is always included)
     var _owned_ids = [];
     for (var _oi = 0; _oi < array_length(rugs); _oi++)
@@ -936,34 +1083,12 @@ save_game = function()
         rug_equipped:       rugs[rug_equipped].id
     };
 
-    var _saved = false;
-    try
-    {
-        var _json = json_stringify(_data);
-        var _buffer = buffer_create(string_byte_length(_json) + 1, buffer_fixed, 1);
-        buffer_write(_buffer, buffer_string, _json);
-        buffer_save(_buffer, save_temp_name);
-        buffer_delete(_buffer);
-
-        if (file_exists(save_temp_name))
-        {
-            if (file_exists(save_file_name))
-            {
-                file_delete(save_file_name);
-            }
-            _saved = file_rename(save_temp_name, save_file_name);
-        }
-    }
-    catch (_error)
-    {
-        show_debug_message("Pocket Companion: save failed: " + string(_error));
-    }
-
+    var _saved = json_write_file(_data, save_file_name, save_temp_name);
     if (_saved)
     {
-        has_save = true;
+        unsaved_changes = false;
+        saved_signature = state_signature();
     }
-    autosave_timer = autosave_interval;
     return _saved;
 };
 
@@ -982,40 +1107,10 @@ save_read_number = function(_data, _name, _min, _max)
 // defaults set above stay in place, so the game is always playable.
 load_game = function()
 {
-    var _file = save_file_name;
-    if (!file_exists(_file))
-    {
-        // A save interrupted between writing and swapping leaves only the
-        // temporary file behind
-        _file = save_temp_name;
-    }
-    if (!file_exists(_file))
-    {
-        return false;
-    }
-
-    var _data = undefined;
-    try
-    {
-        var _buffer = buffer_load(_file);
-        if (buffer_exists(_buffer))
-        {
-            var _json = "";
-            if (buffer_get_size(_buffer) > 0)
-            {
-                _json = buffer_read(_buffer, buffer_string);
-            }
-            buffer_delete(_buffer);
-            _data = json_parse(_json);
-        }
-    }
-    catch (_error)
-    {
-        show_debug_message("Pocket Companion: save could not be read: " + string(_error));
-        _data = undefined;
-    }
-
-    if (!is_struct(_data))
+    // A save interrupted between writing and swapping leaves only the
+    // temporary file behind; json_read_file falls back to it
+    var _data = json_read_file(save_file_name, save_temp_name);
+    if (is_undefined(_data))
     {
         return false;
     }
@@ -1112,12 +1207,323 @@ new_game_state = function()
     reaction_text  = "";
     reaction_timer = 0;
     hop_timer      = 0;
-    autosave_timer = autosave_interval;
 };
 
-// Load on launch. Needs, cooldowns and growth were frozen while closed.
+// ---------------------------------------------------------------------------
+// Profile list, opening, creating and leaving profiles
+// ---------------------------------------------------------------------------
+profiles_save_index = function()
+{
+    return json_write_file(profile_index, profile_index_file, profile_index_temp);
+};
+
+// Load the profile list, keeping only well-formed entries
+profiles_load_index = function()
+{
+    profile_index = { version: 1, next_id: 1, legacy_imported: false, profiles: [] };
+    var _data = json_read_file(profile_index_file, profile_index_temp);
+    if (is_undefined(_data))
+    {
+        return;
+    }
+    var _next = save_read_number(_data, "next_id", 1, 1000000);
+    var _imported = save_read_number(_data, "legacy_imported", 0, 1);
+    var _list = _data[$ "profiles"];
+    if (is_array(_list))
+    {
+        for (var _pi = 0; _pi < array_length(_list); _pi++)
+        {
+            var _entry = _list[_pi];
+            if (is_struct(_entry) && is_string(_entry[$ "id"]) && is_string(_entry[$ "name"])
+                && array_length(profile_index.profiles) < profile_max)
+            {
+                array_push(profile_index.profiles, { id: _entry.id, name: _entry.name });
+            }
+        }
+    }
+    profile_index.next_id = is_undefined(_next) ? 1 : floor(_next);
+    profile_index.legacy_imported = !is_undefined(_imported) && (_imported >= 0.5);
+    // Never hand out an id that is already in use
+    for (var _pj = 0; _pj < array_length(profile_index.profiles); _pj++)
+    {
+        var _digits = string_digits(profile_index.profiles[_pj].id);
+        if (_digits != "")
+        {
+            profile_index.next_id = max(profile_index.next_id, real(_digits) + 1);
+        }
+    }
+};
+
+// Read a profile's saved stage and coins for the list, without loading it
+profile_peek = function(_id)
+{
+    var _data = json_read_file(profile_file_for(_id), profile_temp_for(_id));
+    if (is_undefined(_data))
+    {
+        return { ok: false, stage: "", coins: 0 };
+    }
+    var _growth = save_read_number(_data, "growth_seconds", 0, growth_adult_seconds);
+    var _coins  = save_read_number(_data, "coins", 0, 999999);
+    return {
+        ok:    !is_undefined(_coins),
+        stage: growth_stage_names[growth_stage_index(is_undefined(_growth) ? 0 : _growth)],
+        coins: is_undefined(_coins) ? 0 : floor(_coins)
+    };
+};
+
+// Rebuild the rows shown on the Choose Profile screen
+profiles_refresh = function()
+{
+    profile_rows = [];
+    for (var _ri = 0; _ri < array_length(profile_index.profiles); _ri++)
+    {
+        var _prof = profile_index.profiles[_ri];
+        var _peek = profile_peek(_prof.id);
+        array_push(profile_rows, { id: _prof.id, name: _prof.name, ok: _peek.ok, stage: _peek.stage, coins: _peek.coins });
+    }
+    profile_selected = -1;      // the list may have changed, so nothing stays selected
+};
+
+// Delete one profile: take it off the list first, then remove its save
+// files. The list is the record of which profiles exist, so if the list
+// cannot be saved nothing is deleted. Ids are never reused (next_id only goes
+// up) and legacy_imported stays set, so deleting "Original Mochi" does not
+// bring the old save back on the next launch; its backup file is not touched.
+// Only this environment's files are used (save_prefix), never the shared
+// settings. Returns "" on success, otherwise a message for the player.
+profile_delete = function(_id)
+{
+    var _pos = -1;
+    for (var _di = 0; _di < array_length(profile_index.profiles); _di++)
+    {
+        if (profile_index.profiles[_di].id == _id)
+        {
+            _pos = _di;
+            break;
+        }
+    }
+    if (_pos < 0)
+    {
+        return "That profile no longer exists.";
+    }
+
+    var _removed = profile_index.profiles[_pos];
+    array_delete(profile_index.profiles, _pos, 1);
+    if (!profiles_save_index())
+    {
+        // Put it back: on disk the profile still exists
+        array_insert(profile_index.profiles, _pos, _removed);
+        return "Could not delete \"" + _removed.name + "\". Nothing was changed.";
+    }
+
+    var _file = profile_file_for(_id);
+    var _temp = profile_temp_for(_id);
+    if (file_exists(_file)) { file_delete(_file); }
+    if (file_exists(_temp)) { file_delete(_temp); }
+    if (file_exists(_file) || file_exists(_temp))
+    {
+        // Off the list (so it is gone from the game), but a file is left over
+        return "\"" + _removed.name + "\" was removed, but its save file could not be deleted.";
+    }
+    return "";
+};
+
+// Start playing a profile: the care room at its last saved state
+profile_begin = function(_id, _name)
+{
+    profile_active  = true;
+    profile_id      = _id;
+    profile_name    = _name;
+    unsaved_changes = false;
+    saved_signature = state_signature();
+    save_message_timer = 0;
+    game_state = "care";
+};
+
+// Open an existing profile. Returns false if its save cannot be read.
+profile_open = function(_id, _name)
+{
+    save_file_name = profile_file_for(_id);
+    save_temp_name = profile_temp_for(_id);
+    new_game_state();
+    if (!load_game())
+    {
+        save_file_name = "";
+        save_temp_name = "";
+        new_game_state();
+        return false;
+    }
+    profile_begin(_id, _name);
+    set_reaction(pet_name + " is happy you came back!", "happy", true);
+    return true;
+};
+
+// Create a profile with a fresh Mochi. Its first save is written straight
+// away and the list is saved after it, so the profile is on the list after a
+// relaunch even if the player never saves. Returns false if either write fails.
+profile_create = function(_name)
+{
+    if (array_length(profile_index.profiles) >= profile_max)
+    {
+        return false;
+    }
+    var _id = "p" + string(profile_index.next_id);
+    save_file_name = profile_file_for(_id);
+    save_temp_name = profile_temp_for(_id);
+    new_game_state();
+    if (!save_game())
+    {
+        save_file_name = "";
+        save_temp_name = "";
+        return false;
+    }
+    profile_index.next_id += 1;
+    array_push(profile_index.profiles, { id: _id, name: _name });
+    if (!profiles_save_index())
+    {
+        // Not listed, so it does not exist yet; the id is reused next time
+        array_pop(profile_index.profiles);
+        profile_index.next_id -= 1;
+        save_file_name = "";
+        save_temp_name = "";
+        new_game_state();
+        return false;
+    }
+    profile_begin(_id, _name);
+    set_reaction(pet_name + " wiggles happily to meet you!", "happy", true);
+    return true;
+};
+
+// Stop playing the current profile without writing anything. What is in
+// memory is dropped; the profile's last save stays as it is on disk.
+profile_end = function()
+{
+    profile_active  = false;
+    profile_id      = "";
+    profile_name    = "";
+    save_file_name  = "";
+    save_temp_name  = "";
+    unsaved_changes = false;
+    saved_signature = "";
+    save_message_timer = 0;
+    debug_panel_open = false;
+    new_game_state();
+};
+
+// Bring the save from before profiles into the list once, as "Original
+// Mochi". Safe to retry: the list is only updated (with legacy_imported set)
+// after the profile file is written, and if the list cannot be saved the
+// same id is used again next launch.
+legacy_import = function()
+{
+    if (profile_index.legacy_imported || array_length(profile_index.profiles) >= profile_max)
+    {
+        return;
+    }
+    if (!file_exists(legacy_file_name) && !file_exists(legacy_temp_name))
+    {
+        return;
+    }
+    if (!file_exists(legacy_backup_name))
+    {
+        file_copy(file_exists(legacy_file_name) ? legacy_file_name : legacy_temp_name, legacy_backup_name);
+    }
+
+    save_file_name = legacy_file_name;
+    save_temp_name = legacy_temp_name;
+    new_game_state();
+    if (load_game())
+    {
+        var _id = "p" + string(profile_index.next_id);
+        save_file_name = profile_file_for(_id);
+        save_temp_name = profile_temp_for(_id);
+        if (save_game())
+        {
+            profile_index.next_id += 1;
+            array_push(profile_index.profiles, { id: _id, name: "Original Mochi" });
+            profile_index.legacy_imported = true;
+            if (!profiles_save_index())
+            {
+                array_pop(profile_index.profiles);
+                profile_index.next_id -= 1;
+                profile_index.legacy_imported = false;
+            }
+        }
+    }
+    else
+    {
+        show_debug_message("Pocket Companion: the old save could not be read, so it was not imported");
+    }
+    save_file_name = "";
+    save_temp_name = "";
+    new_game_state();
+};
+
+// Choose Profile screen and New Profile name entry
+profile_hover        = -1;  // card under the mouse, or -1
+profile_selected     = -1;  // card clicked (Load and Delete act on it), or -1
+profile_button_hover = "";  // "load", "new", "delete", "back", "create", "cancel",
+                            // "del_cancel" or "del_yes"
+profile_message      = "";  // a problem to show on the screen, or ""
+profile_naming       = false;
+profile_new_name     = "";
+profile_deleting     = false;   // the Delete confirmation is open
+profile_panel   = { x1: 360, y1: 60, x2: 920, y2: 646 };
+profile_card_x1 = 384;
+profile_card_x2 = 896;
+profile_card_y  = 164;
+profile_card_h  = 58;
+profile_card_gap = 8;
+// Load and New Profile on the first row; Back and Delete Profile on the
+// second, so Delete sits diagonally away from Load
+profile_load_button   = { x1: 384, y1: 522, x2: 632, y2: 564 };
+profile_new_button    = { x1: 648, y1: 522, x2: 896, y2: 564 };
+profile_back_button   = { x1: 384, y1: 584, x2: 632, y2: 626 };
+profile_delete_button = { x1: 648, y1: 584, x2: 896, y2: 626 };
+// Delete confirmation: Cancel is the default (Enter or Esc)
+profile_delete_panel       = { x1: 400, y1: 190, x2: 880, y2: 490 };
+profile_del_cancel_button  = { x1: 440, y1: 414, x2: 630, y2: 460 };
+profile_del_yes_button     = { x1: 650, y1: 414, x2: 840, y2: 460 };
+profile_name_panel  = { x1: 400, y1: 200, x2: 880, y2: 476 };
+profile_name_box    = { x1: 440, y1: 286, x2: 840, y2: 332 };
+profile_create_button = { x1: 440, y1: 404, x2: 630, y2: 450 };
+profile_cancel_button = { x1: 650, y1: 404, x2: 840, y2: 450 };
+
+// Leave prompt: Save & Quit / Quit Without Saving / Cancel, or the same for
+// returning to Profiles. Shown only when there are unsaved changes.
+leave_prompt_open  = false;
+leave_prompt_kind  = "";    // "quit" or "profiles"
+leave_prompt_error = false; // the last Save & ... attempt failed
+leave_prompt_hover = -1;
+leave_panel   = { x1: 400, y1: 170, x2: 880, y2: 560 };
+leave_buttons = [
+    { choice: "save",    x1: 470, y1: 372, x2: 810, y2: 416 },
+    { choice: "discard", x1: 470, y1: 426, x2: 810, y2: 470 },
+    { choice: "cancel",  x1: 470, y1: 480, x2: 810, y2: 524 }
+];
+
+// Leave the care screen for good: quit the game or go to Choose Profile
+leave_now = function(_kind)
+{
+    leave_prompt_open = false;
+    if (_kind == "quit")
+    {
+        game_end();
+    }
+    else
+    {
+        profile_end();
+        profiles_refresh();
+        profile_message = "";
+        game_state = "profiles";
+    }
+};
+
+// On launch: load the profile list, import the old save once, and wait on
+// the title screen. Nothing is loaded until a profile is chosen.
 new_game_state();
-has_save = load_game();
+profiles_load_index();
+legacy_import();
 
 // Audio preferences are loaded separately; music starts in the first Step
 settings_load();
