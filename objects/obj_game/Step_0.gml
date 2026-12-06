@@ -61,6 +61,14 @@ else
 {
     _care_buttons[3].label = "Play";
 }
+// Mute Music follows the same Music setting as the Audio menu switch
+for (var _mb = 0; _mb < array_length(_care_buttons); _mb++)
+{
+    if (_care_buttons[_mb].action == "music_toggle")
+    {
+        _care_buttons[_mb].label = music_enabled ? "Mute Music" : "Unmute Music";
+    }
+}
 
 // ---------------------------------------------------------------------------
 // Hover: find the enabled button under the mouse (GUI coordinates)
@@ -281,6 +289,59 @@ else if (food_menu_open && game_state == "care")
         food_menu_close_hover = false;
     }
 }
+else if (audio_panel_open && game_state == "title")
+{
+    // The audio panel takes all input, so the title buttons cannot be
+    // clicked behind it. Each row toggles one setting.
+    hover_action = "";
+    audio_hover_row = -1;
+    for (var _ar = 0; _ar < 2; _ar++)
+    {
+        if (point_in_rectangle(_mx, _my, audio_row_x1, audio_row_y[_ar] - audio_row_half_h,
+                               audio_row_x2, audio_row_y[_ar] + audio_row_half_h))
+        {
+            audio_hover_row = _ar;
+            hover_action = "audio_row";       // hand cursor
+        }
+    }
+    var _ac = audio_close;
+    audio_close_hover = point_in_rectangle(_mx, _my, _ac.x1, _ac.y1, _ac.x2, _ac.y2);
+    if (audio_close_hover)
+    {
+        hover_action = "audio_close";
+    }
+
+    if (keyboard_check_pressed(vk_escape))
+    {
+        audio_panel_open = false;
+    }
+    else if (mouse_check_button_pressed(mb_left))
+    {
+        if (audio_close_hover)
+        {
+            audio_panel_open = false;
+        }
+        else if (audio_hover_row == 0)
+        {
+            // update_music (below) starts or stops both themes this frame
+            music_enabled = !music_enabled;
+            settings_save();
+        }
+        else if (audio_hover_row == 1)
+        {
+            sounds_enabled = !sounds_enabled;
+            settings_save();
+            // A short preview so the player hears that Sounds is on
+            play_sfx(snd_pet_chime, sfx_gain_chime, 0);
+        }
+    }
+    if (!audio_panel_open)
+    {
+        hover_action = "";
+        audio_hover_row = -1;
+        audio_close_hover = false;
+    }
+}
 else if (celebration_open)
 {
     // The celebration also takes all input; only Keep Playing works
@@ -360,6 +421,20 @@ switch (_action)
         game_state = "title";
         break;
 
+    case "music_toggle":
+        // Same setting as the Audio menu's Music switch, saved the same way.
+        // update_music (below) silences both themes at once, or brings the
+        // room theme back with its 1-second fade.
+        music_enabled = !music_enabled;
+        settings_save();
+        break;
+
+    case "audio_open":
+        audio_panel_open = true;
+        audio_hover_row = -1;
+        audio_close_hover = false;
+        break;
+
     // --- Care screen -------------------------------------------------------
     case "feed":
         if (fullness >= stat_max)
@@ -403,6 +478,7 @@ switch (_action)
             happiness = clamp(happiness + pet_amount, stat_min, stat_max);
             pet_cooldown_timer = care_cooldown_seconds;
             set_reaction(pet_name + " leans into your hand and purrs.", "loved", false);
+            play_sfx(snd_pet_chime, sfx_gain_chime, 0);
             _save_now = true;
         }
         break;
@@ -422,6 +498,7 @@ switch (_action)
             energy = clamp(energy + rest_amount, stat_min, stat_max);
             rest_cooldown_timer = care_cooldown_seconds;
             set_reaction(pet_name + " settles down for a cozy nap. Zzz...", "resting", false);
+            play_sfx(snd_rest_tone, sfx_gain_rest, 0);
             _save_now = true;
         }
         break;
@@ -570,6 +647,7 @@ if (game_state == "toy_play" && _state_before == "toy_play")
         if (_result == "caught")
         {
             toy_score += 1;
+            play_sfx(snd_toy_pop, sfx_gain_pop, 0.08);
             hop_timer = hop_duration;
             array_delete(toys, _t, 1);
         }
@@ -616,6 +694,7 @@ if (game_state == "toy_play" && _state_before == "toy_play")
                 happiness = clamp(happiness + min(toy_score * toy_happiness_per_toy, toy_happiness_cap), stat_min, stat_max);
                 toy_reward_happiness = happiness - _happiness_before;   // actual increase
                 toy_cooldown_timer = toy_cooldown_seconds;
+                play_sfx(snd_reward_chime, sfx_gain_reward, 0);
                 _save_now = true;
             }
 
@@ -695,6 +774,7 @@ if (_care_running && _stage_before < 2)
         {
             // Adult: the one-time celebration opens from the next frame
             celebration_open = !adult_celebration_dismissed;
+            play_sfx(snd_grow_sting, sfx_gain_sting, 0);
         }
     }
 }
@@ -773,6 +853,11 @@ else
 {
     idle_text = pet_name + " is doing okay. A little care would be nice.";
 }
+
+// ---------------------------------------------------------------------------
+// Background music: room theme, or the Toy Catch theme during a round
+// ---------------------------------------------------------------------------
+update_music(_dt);
 
 // ---------------------------------------------------------------------------
 // Mochi's drawn position for this frame (used by Draw GUI)

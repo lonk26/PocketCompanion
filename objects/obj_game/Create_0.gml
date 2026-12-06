@@ -167,6 +167,7 @@ food_eat = function(_food)
         feed_cooldown_timer = care_cooldown_seconds;
     }
     set_reaction(string_replace(_food.text, "%s", pet_name), "eating", true);
+    play_sfx(snd_feed_crunch, sfx_gain_crunch, 0.05);
 };
 
 // Food Menu panel (a modal on the care screen)
@@ -381,7 +382,8 @@ screen_buttons = {
         { label: "Play",         action: "start",        x1: 510, y1: 200, x2: 770, y2: 254 },
         { label: "Instructions", action: "instructions", x1: 510, y1: 270, x2: 770, y2: 324 },
         { label: "Credits",      action: "credits",      x1: 510, y1: 340, x2: 770, y2: 394 },
-        { label: "Quit",         action: "quit",         x1: 510, y1: 410, x2: 770, y2: 464 }
+        { label: "Audio",        action: "audio_open",   x1: 510, y1: 410, x2: 770, y2: 464 },
+        { label: "Quit",         action: "quit",         x1: 510, y1: 480, x2: 770, y2: 534 }
     ],
     instructions: [
         { label: "Back", action: "back", x1: 540, y1: 580, x2: 740, y2: 634 }
@@ -398,7 +400,9 @@ screen_buttons = {
         { label: "Menu", action: "menu", x1: 890, y1: 610, x2: 1220, y2: 658 },
         // Food Menu: small square to the right of quick feed, drawn as a
         // three-line icon with a "Menu" tooltip
-        { label: "", action: "food_menu", icon: "menu", x1: 1172, y1: 370, x2: 1220, y2: 418 }
+        { label: "", action: "food_menu", icon: "menu", x1: 1172, y1: 370, x2: 1220, y2: 418 },
+        // Mute Music / Unmute Music (label set in Step from music_enabled)
+        { label: "Mute Music", action: "music_toggle", x1: 1076, y1: 42, x2: 1236, y2: 78 }
     ],
     toy_ready: [
         { label: "Start",         action: "toy_start",  x1: 380, y1: 480, x2: 620, y2: 534 },
@@ -484,6 +488,243 @@ draw_heading = function(_x, _y, _text, _fallback_scale)
         draw_text_transformed(_x, _y, _text, _fallback_scale, _fallback_scale, 0);
     }
 };
+
+// ---------------------------------------------------------------------------
+// Audio: two looping music themes and short sound effects
+// ---------------------------------------------------------------------------
+// Sound assets (created in the GameMaker IDE from audio_source/*.wav):
+// snd_music_loop (room theme), snd_music_toy_catch (Toy Catch theme),
+// snd_feed_crunch, snd_pet_chime, snd_rest_tone, snd_toy_pop,
+// snd_reward_chime, snd_grow_sting.
+music_enabled  = true;      // saved in the settings file, not the pet save
+sounds_enabled = true;      // Music controls both themes; Sounds the effects
+
+// Room theme: title, menus, care, and the Toy Catch ready and results
+// screens. It keeps playing (silently) during a round, so it fades back in
+// where it left off instead of restarting.
+music_room_instance = -1;   // the one room theme instance, or -1
+music_room_target   = -1;   // gain the room theme is fading toward
+music_gain_room     = 0.5;
+
+// Toy Catch theme: only while a round is running (practice or reward). A new
+// instance starts at the top of each round so its melody begins right away.
+music_toy_instance   = -1;  // the one Toy Catch theme instance, or -1
+music_toy_active     = false;
+music_toy_stop_timer = 0;   // seconds until a faded-out theme is stopped
+music_gain_toy_theme = 0.38;    // under the catch pops and reward chime
+
+music_fade_in_ms   = 1000;  // room theme start: launch, or Music turned back on
+music_fade_down_ms = 400;   // room theme out as a round starts
+music_fade_back_ms = 1200;  // room theme back after a round
+music_toy_in_ms    = 250;   // Toy Catch theme in, quickly
+music_toy_out_ms   = 800;   // Toy Catch theme out after a round
+
+sfx_gain_crunch = 0.7;
+sfx_gain_chime  = 0.6;
+sfx_gain_rest   = 0.55;
+sfx_gain_pop    = 0.3;      // quiet: catches can come quickly
+sfx_gain_reward = 0.7;
+sfx_gain_sting  = 0.8;
+
+// Play a sound effect once, if Sounds is on. A small random pitch change
+// keeps repeated sounds (like quick catches) from sounding identical.
+play_sfx = function(_sound, _gain, _pitch_jitter)
+{
+    if (!sounds_enabled)
+    {
+        return -1;
+    }
+    var _inst = audio_play_sound(_sound, 5, false);
+    if (_inst >= 0)
+    {
+        audio_sound_gain(_inst, _gain, 0);
+        if (_pitch_jitter > 0)
+        {
+            audio_sound_pitch(_inst, 1 + random_range(-_pitch_jitter, _pitch_jitter));
+        }
+    }
+    return _inst;
+};
+
+// Stop both themes and forget their instances (Music switched off)
+stop_music = function()
+{
+    if (music_room_instance >= 0)
+    {
+        audio_stop_sound(music_room_instance);
+    }
+    if (music_toy_instance >= 0)
+    {
+        audio_stop_sound(music_toy_instance);
+    }
+    music_room_instance  = -1;
+    music_room_target    = -1;
+    music_toy_instance   = -1;
+    music_toy_active     = false;
+    music_toy_stop_timer = 0;
+};
+
+// Called every Step. While Music is on there is at most one instance of each
+// theme: the room theme plays everywhere and fades out while a Toy Catch
+// round runs; the Toy Catch theme starts fresh with each round and fades out
+// and stops when the round ends (time up or Escape).
+update_music = function(_dt)
+{
+    if (!music_enabled)
+    {
+        stop_music();
+        return;
+    }
+
+    var _in_round = (game_state == "toy_play");
+
+    // Room theme: (re)start if needed, then fade toward its target
+    var _room_target = _in_round ? 0 : music_gain_room;
+    if (music_room_instance < 0 || !audio_is_playing(music_room_instance))
+    {
+        // Start at zero gain from the very first sample (the gain argument of
+        // audio_play_sound applies before any audio is heard), then fade up.
+        // This one gain command is not repeated on later frames, so the fade
+        // runs to the end on its own; stop_music cuts it off at once.
+        music_room_instance = audio_play_sound(snd_music_loop, 10, true, 0);
+        if (music_room_instance >= 0)
+        {
+            audio_sound_gain(music_room_instance, _room_target, music_fade_in_ms);
+        }
+        music_room_target = _room_target;
+    }
+    else if (_room_target != music_room_target)
+    {
+        audio_sound_gain(music_room_instance, _room_target, _in_round ? music_fade_down_ms : music_fade_back_ms);
+        music_room_target = _room_target;
+    }
+
+    // Toy Catch theme
+    if (_in_round && !music_toy_active)
+    {
+        // A round just started. Stop any theme still fading out from the
+        // last round first, so there is never more than one instance.
+        if (music_toy_instance >= 0)
+        {
+            audio_stop_sound(music_toy_instance);
+        }
+        music_toy_instance = audio_play_sound(snd_music_toy_catch, 10, true);
+        if (music_toy_instance >= 0)
+        {
+            audio_sound_gain(music_toy_instance, 0, 0);
+            audio_sound_gain(music_toy_instance, music_gain_toy_theme, music_toy_in_ms);
+        }
+        music_toy_active = true;
+        music_toy_stop_timer = 0;
+    }
+    else if (!_in_round && music_toy_active)
+    {
+        // The round ended: fade the theme out, then stop it
+        if (music_toy_instance >= 0)
+        {
+            audio_sound_gain(music_toy_instance, 0, music_toy_out_ms);
+        }
+        music_toy_active = false;
+        music_toy_stop_timer = music_toy_out_ms / 1000 + 0.1;
+    }
+
+    if (music_toy_stop_timer > 0)
+    {
+        music_toy_stop_timer -= _dt;
+        if (music_toy_stop_timer <= 0)
+        {
+            if (music_toy_instance >= 0)
+            {
+                audio_stop_sound(music_toy_instance);
+            }
+            music_toy_instance = -1;
+            music_toy_stop_timer = 0;
+        }
+    }
+};
+
+// Audio preferences live in their own small file, shared by normal and debug
+// runs, so Reset Debug Save (which only touches the debug pet save) keeps them.
+settings_file_name = "pocket_companion_settings.json";
+settings_temp_name = "pocket_companion_settings.tmp";
+
+settings_save = function()
+{
+    var _saved = false;
+    try
+    {
+        var _json = json_stringify({ version: 1, music: music_enabled, sounds: sounds_enabled });
+        var _buffer = buffer_create(string_byte_length(_json) + 1, buffer_fixed, 1);
+        buffer_write(_buffer, buffer_string, _json);
+        buffer_save(_buffer, settings_temp_name);
+        buffer_delete(_buffer);
+        if (file_exists(settings_temp_name))
+        {
+            if (file_exists(settings_file_name))
+            {
+                file_delete(settings_file_name);
+            }
+            _saved = file_rename(settings_temp_name, settings_file_name);
+        }
+    }
+    catch (_error)
+    {
+        show_debug_message("Pocket Companion: settings save failed: " + string(_error));
+    }
+    return _saved;
+};
+
+// Missing or unreadable settings leave both toggles on
+settings_load = function()
+{
+    var _file = file_exists(settings_file_name) ? settings_file_name : settings_temp_name;
+    if (!file_exists(_file))
+    {
+        return;
+    }
+    try
+    {
+        var _buffer = buffer_load(_file);
+        if (buffer_exists(_buffer))
+        {
+            var _json = "";
+            if (buffer_get_size(_buffer) > 0)
+            {
+                _json = buffer_read(_buffer, buffer_string);
+            }
+            buffer_delete(_buffer);
+            var _data = json_parse(_json);
+            if (is_struct(_data))
+            {
+                var _music  = _data[$ "music"];
+                var _sounds = _data[$ "sounds"];
+                if (!is_undefined(_music) && is_numeric(_music))
+                {
+                    music_enabled = (_music >= 0.5);
+                }
+                if (!is_undefined(_sounds) && is_numeric(_sounds))
+                {
+                    sounds_enabled = (_sounds >= 0.5);
+                }
+            }
+        }
+    }
+    catch (_error)
+    {
+        show_debug_message("Pocket Companion: settings could not be read: " + string(_error));
+    }
+};
+
+// Audio panel (a small modal on the title screen)
+audio_panel_open   = false;
+audio_hover_row    = -1;    // 0 = Music, 1 = Sounds, -1 = none
+audio_close_hover  = false;
+audio_panel        = { x1: 460, y1: 196, x2: 820, y2: 476 };
+audio_row_x1       = 484;
+audio_row_x2       = 796;
+audio_row_y        = [296, 360];   // centre of each toggle row
+audio_row_half_h   = 26;
+audio_close        = { x1: 560, y1: 412, x2: 720, y2: 456 };
 
 // ---------------------------------------------------------------------------
 // Local save (GameMaker's normal save area for this game)
@@ -666,3 +907,6 @@ new_game_state = function()
 // Load on launch. Needs, cooldowns and growth were frozen while closed.
 new_game_state();
 has_save = load_game();
+
+// Audio preferences are loaded separately; music starts in the first Step
+settings_load();

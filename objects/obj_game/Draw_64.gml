@@ -442,10 +442,10 @@ switch (game_state)
     case "title":
         draw_set_alpha(0.94);
         draw_set_color(_c_panel);
-        draw_roundrect_ext(380, 40, 900, 500, 24, 24, false);
+        draw_roundrect_ext(380, 40, 900, 560, 24, 24, false);   // tall enough for the Audio button
         draw_set_alpha(1);
         draw_set_color(_c_ink);
-        draw_roundrect_ext(380, 40, 900, 500, 24, 24, true);
+        draw_roundrect_ext(380, 40, 900, 560, 24, 24, true);
 
         draw_set_halign(fa_center);
         draw_set_valign(fa_middle);
@@ -496,7 +496,8 @@ switch (game_state)
                 "A university capstone project\n\n" +
                 "Design & Programming: [Your Name]\n\n" +
                 "Art: simple shapes drawn with GameMaker's built-in functions\n" +
-                "Fonts: Comic Sans MS (headings), GameMaker default font (text)\n\n" +
+                "Fonts: Comic Sans MS (headings), GameMaker default font (text)\n" +
+                "Music and sound effects: original, synthesized for Pocket Companion\n\n" +
                 "Made with GameMaker LTS 2026";
             draw_set_valign(fa_top);
             draw_text_ext_transformed(640, 180, _credits, 20, 700 / 1.3, 1.3, 1.3, 0);
@@ -957,6 +958,82 @@ if (game_state == "care" && hover_action == "food_menu")
     draw_set_halign(fa_center);
     draw_set_valign(fa_middle);
     draw_text(_tip_cx, (_tip_y1 + _tip_y2) / 2, _tip_text);
+}
+
+// ---------------------------------------------------------------------------
+// Audio panel (title screen): Music and Sounds toggles
+// ---------------------------------------------------------------------------
+if (audio_panel_open && game_state == "title")
+{
+    draw_set_alpha(0.4);
+    draw_set_color(c_black);
+    draw_rectangle(0, 0, gui_width, gui_height, false);
+    draw_set_alpha(1);
+
+    var _ap = audio_panel;
+    draw_set_color(_c_panel);
+    draw_roundrect_ext(_ap.x1, _ap.y1, _ap.x2, _ap.y2, 24, 24, false);
+    draw_set_color(_c_ink);
+    draw_roundrect_ext(_ap.x1, _ap.y1, _ap.x2, _ap.y2, 24, 24, true);
+
+    draw_set_halign(fa_center);
+    draw_set_valign(fa_middle);
+    draw_heading((_ap.x1 + _ap.x2) / 2, _ap.y1 + 40, "Audio", 2.5);
+
+    var _au_labels = ["Music", "Sounds"];
+    var _au_values = [music_enabled, sounds_enabled];
+    for (var _au = 0; _au < 2; _au++)
+    {
+        var _au_y   = audio_row_y[_au];
+        var _au_hot = (_au == audio_hover_row);
+        var _au_on  = _au_values[_au];
+
+        // Row, styled like the other buttons
+        draw_set_color(_au_hot ? _c_button_hi : _c_button);
+        draw_roundrect_ext(audio_row_x1, _au_y - audio_row_half_h, audio_row_x2, _au_y + audio_row_half_h, 14, 14, false);
+        draw_set_color(_au_hot ? _c_accent : _c_ink);
+        draw_roundrect_ext(audio_row_x1, _au_y - audio_row_half_h, audio_row_x2, _au_y + audio_row_half_h, 14, 14, true);
+        if (_au_hot)
+        {
+            draw_roundrect_ext(audio_row_x1 + 1, _au_y - audio_row_half_h + 1, audio_row_x2 - 1, _au_y + audio_row_half_h - 1, 13, 13, true);
+        }
+
+        draw_set_color(_c_ink);
+        draw_set_halign(fa_left);
+        draw_text_transformed(audio_row_x1 + 20, _au_y, _au_labels[_au], 1.3, 1.3, 0);
+        draw_set_halign(fa_right);
+        draw_text_transformed(audio_row_x2 - 92, _au_y, _au_on ? "On" : "Off", 1.2, 1.2, 0);
+
+        // Switch: green with the knob on the right when on, grey when off
+        var _sw_x1 = audio_row_x2 - 80;
+        var _sw_x2 = audio_row_x2 - 20;
+        draw_set_color(_au_on ? _c_leaf : _c_bar_back);
+        draw_roundrect_ext(_sw_x1, _au_y - 14, _sw_x2, _au_y + 14, 28, 28, false);
+        draw_set_color(_c_ink);
+        draw_roundrect_ext(_sw_x1, _au_y - 14, _sw_x2, _au_y + 14, 28, 28, true);
+        var _knob = _au_on ? _sw_x2 - 14 : _sw_x1 + 14;
+        draw_set_color(c_white);
+        draw_circle(_knob, _au_y, 11, false);
+        draw_set_color(_c_ink);
+        draw_circle(_knob, _au_y, 11, true);
+    }
+
+    // Close button
+    var _acl = audio_close;
+    var _acl_lift = audio_close_hover ? 3 : 0;
+    draw_set_alpha(0.25);
+    draw_set_color(c_black);
+    draw_roundrect_ext(_acl.x1, _acl.y1 + 4, _acl.x2, _acl.y2 + 4, 16, 16, false);
+    draw_set_alpha(1);
+    draw_set_color(audio_close_hover ? _c_button_hi : _c_button);
+    draw_roundrect_ext(_acl.x1, _acl.y1 - _acl_lift, _acl.x2, _acl.y2 - _acl_lift, 16, 16, false);
+    draw_set_color(audio_close_hover ? _c_accent : _c_ink);
+    draw_roundrect_ext(_acl.x1, _acl.y1 - _acl_lift, _acl.x2, _acl.y2 - _acl_lift, 16, 16, true);
+    draw_set_color(_c_ink);
+    draw_set_halign(fa_center);
+    draw_text_transformed((_acl.x1 + _acl.x2) / 2, (_acl.y1 + _acl.y2) / 2 - _acl_lift, "Close", 1.5, 1.5, 0);
+    draw_set_halign(fa_left);
+    draw_set_valign(fa_top);
 }
 
 // ---------------------------------------------------------------------------
