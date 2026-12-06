@@ -21,8 +21,18 @@ if (!leave_prompt_open)
     feed_cooldown_timer = max(0, feed_cooldown_timer - _dt);
     pet_cooldown_timer  = max(0, pet_cooldown_timer  - _dt);
     rest_cooldown_timer = max(0, rest_cooldown_timer - _dt);
-    // Rest Mode nap (saved, so a reload does not skip it)
-    rest_nap_timer      = max(0, rest_nap_timer - _dt);
+    // Rest Mode nap (saved, so a reload does not skip it). A nap that runs
+    // out by itself with the care room showing (no menu open) earns one
+    // wake-up stretch; ending it any other way does not.
+    if (rest_nap_timer > 0)
+    {
+        rest_nap_timer = max(0, rest_nap_timer - _dt);
+        if (rest_nap_timer <= 0 && game_state == "care" && !debug_panel_open && !food_menu_open
+            && !decor_open && !goals_open && !adopt_open && !celebration_open)
+        {
+            idle_stretch_pending = true;
+        }
+    }
 }
 save_message_timer = max(0, save_message_timer - _dt);
 sfx_bounce_timer   = max(0, sfx_bounce_timer - _dt);
@@ -1647,6 +1657,64 @@ else if (_average >= 60)
 else
 {
     idle_text = pet_name + " is doing okay. A little care would be nice.";
+}
+
+// ---------------------------------------------------------------------------
+// Care room idle animations (cosmetic only). They need the care room running
+// with nothing else going on: no menu, celebration, care reaction, nap or
+// starving. Anything else clears the pose straight away, so a care action
+// responds in the same frame and no pose carries over to another screen.
+// ---------------------------------------------------------------------------
+var _idle_ok = _care_running && reaction_timer <= 0 && rest_nap_timer <= 0 && !is_starving;
+if (!_idle_ok)
+{
+    if (idle_anim != "" || idle_stretch_pending)
+    {
+        idle_anim_clear();
+    }
+}
+else
+{
+    if (idle_stretch_pending)
+    {
+        idle_stretch_pending = false;
+        idle_anim = "stretch";
+        idle_anim_time = 0;
+    }
+    else if (idle_anim == "")
+    {
+        idle_anim_wait -= _dt;
+        if (idle_anim_wait <= 0)
+        {
+            // Glance is always possible; kneading needs a happy Mochi. When
+            // both fit, never play the same one twice in a row.
+            var _can_knead = (happiness >= idle_knead_min_happiness);
+            var _pick_anim = "glance";
+            if (_can_knead)
+            {
+                if (idle_anim_last == "glance")
+                {
+                    _pick_anim = "knead";
+                }
+                else if (idle_anim_last != "knead")
+                {
+                    _pick_anim = choose("glance", "knead");
+                }
+            }
+            idle_anim = _pick_anim;
+            idle_anim_last = _pick_anim;
+            idle_anim_time = 0;
+        }
+    }
+
+    if (idle_anim != "")
+    {
+        idle_anim_time += _dt;
+        if (idle_anim_time >= idle_anim_length[$ idle_anim])
+        {
+            idle_anim_clear();
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------

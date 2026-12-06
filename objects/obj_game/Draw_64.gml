@@ -198,22 +198,54 @@ if (game_state != "instructions" && game_state != "credits" && game_state != "pr
     draw_ellipse(_px - 75 * _s, _ground - 8 * _s, _px + 75 * _s, _ground + 10 * _s, false);
     draw_set_alpha(1);
 
-    // Ears (drawn before the body so their bases tuck behind it)
+    // Ears (drawn before the body so their bases tuck behind it). During a
+    // window glance the ear tips swing left, the left one dipping, so the
+    // head reads as tilted toward the window; during a stretch they perk up.
+    var _tilt  = pet_glance * 7 * _s;
+    var _perk  = pet_stretch * 6 * _s;
+    var _lt_dx = -_tilt;
+    var _lt_dy = _tilt * 0.8 - _perk;
+    var _rt_dx = -_tilt;
+    var _rt_dy = -_tilt * 0.6 - _perk;
     draw_set_color(_c_pet);
-    draw_triangle(_px - 78 * _s, _cy - 30 * _s, _px - 28 * _s, _cy - 62 * _s, _px - 72 * _s, _cy - 105 * _s, false);
-    draw_triangle(_px + 78 * _s, _cy - 30 * _s, _px + 28 * _s, _cy - 62 * _s, _px + 72 * _s, _cy - 105 * _s, false);
+    draw_triangle(_px - 78 * _s, _cy - 30 * _s, _px - 28 * _s, _cy - 62 * _s, _px - 72 * _s + _lt_dx, _cy - 105 * _s + _lt_dy, false);
+    draw_triangle(_px + 78 * _s, _cy - 30 * _s, _px + 28 * _s, _cy - 62 * _s, _px + 72 * _s + _rt_dx, _cy - 105 * _s + _rt_dy, false);
     draw_set_color(_c_pet_ear);
-    draw_triangle(_px - 66 * _s, _cy - 42 * _s, _px - 40 * _s, _cy - 60 * _s, _px - 66 * _s, _cy - 88 * _s, false);
-    draw_triangle(_px + 66 * _s, _cy - 42 * _s, _px + 40 * _s, _cy - 60 * _s, _px + 66 * _s, _cy - 88 * _s, false);
+    draw_triangle(_px - 66 * _s, _cy - 42 * _s, _px - 40 * _s, _cy - 60 * _s, _px - 66 * _s + _lt_dx * 0.8, _cy - 88 * _s + _lt_dy * 0.8, false);
+    draw_triangle(_px + 66 * _s, _cy - 42 * _s, _px + 40 * _s, _cy - 60 * _s, _px + 66 * _s + _rt_dx * 0.8, _cy - 88 * _s + _rt_dy * 0.8, false);
 
     // Body, belly and feet
     draw_set_color(_c_pet);
     draw_ellipse(_px - _rx, _cy - _ry, _px + _rx, _cy + _ry, false);
     draw_set_color(_c_pet_belly);
     draw_ellipse(_px - 50 * _s, _cy + 8 * _s, _px + 50 * _s, _cy + _ry - 6 * _s, false);
+    // Front paws: normally resting on the ground line (on the rug). A stretch
+    // reaches them forward and out, longer and a little lower; kneading
+    // lifts one paw at a time and presses it back down onto the rug.
     draw_set_color(_c_pet_dark);
-    draw_ellipse(_px - 58 * _s, _cy + _ry - 14 * _s, _px - 22 * _s, _cy + _ry + 4 * _s, false);
-    draw_ellipse(_px + 22 * _s, _cy + _ry - 14 * _s, _px + 58 * _s, _cy + _ry + 4 * _s, false);
+    var _paw_bottom = _cy + _ry + 4 * _s;
+    for (var _pw = -1; _pw <= 1; _pw += 2)
+    {
+        var _pw_lift = (_pw < 0) ? pet_knead_l : pet_knead_r;
+        var _pw_cx = _px + _pw * (40 * _s + 22 * _s * pet_stretch) - _pw * 3 * _s * _pw_lift;
+        var _pw_hw = 18 * _s + 6 * _s * pet_stretch;
+        var _pw_y2 = _paw_bottom + 6 * _s * pet_stretch - 11 * _s * _pw_lift;
+        var _pw_y1 = _pw_y2 - 18 * _s - 2 * _s * pet_stretch;
+        draw_ellipse(_pw_cx - _pw_hw, _pw_y1, _pw_cx + _pw_hw, _pw_y2, false);
+        if (pet_stretch > 0.3 || _pw_lift > 0.05)
+        {
+            // Little toe lines while the paws are busy
+            draw_set_color(_c_ink);
+            draw_set_alpha(0.45);
+            for (var _toe = -1; _toe <= 1; _toe += 2)
+            {
+                var _toe_x = _pw_cx + _toe * 5 * _s;
+                draw_line_width(_toe_x, _pw_y2 - 7 * _s, _toe_x, _pw_y2 - 2 * _s, 2 * _s);
+            }
+            draw_set_alpha(1);
+            draw_set_color(_c_pet_dark);
+        }
+    }
 
     // Cheeks (more opaque than before so they stay rosy on lavender fur)
     draw_set_alpha(0.75);
@@ -257,6 +289,12 @@ if (game_state != "instructions" && game_state != "credits" && game_state != "pr
     var _eye_y = _cy - 12 * _s;
     var _blink = (anim_time mod 4) < 0.12;
     var _worried = (pet_mood == "hungry" || pet_mood == "starving");
+    // Idle animation faces: eyes shut mid-stretch (with a yawn), a content
+    // squint while kneading, and eyes turned toward the window in a glance
+    var _stretch_shut = (pet_stretch > 0.6);
+    var _kneading     = (game_state == "care" && idle_anim == "knead");
+    var _glance_dx    = -5 * _s * pet_glance;
+    var _glance_dy    = -4 * _s * pet_glance;
     draw_set_color(_c_ink);
 
     // Brows: worried, slanting up toward the middle, for low Fullness
@@ -267,7 +305,7 @@ if (game_state != "instructions" && game_state != "credits" && game_state != "pr
     }
 
     // Eyes
-    if (pet_mood == "resting")
+    if (pet_mood == "resting" || _stretch_shut)
     {
         // Peacefully closed: two downward curves
         for (var _rs = -1; _rs <= 1; _rs += 2)
@@ -278,7 +316,7 @@ if (game_state != "instructions" && game_state != "credits" && game_state != "pr
             draw_line_width(_rex + 4 * _s, _eye_y + 3 * _s, _rex + 10 * _s, _eye_y - 2 * _s, 3 * _s);
         }
     }
-    else if (pet_mood == "loved")
+    else if (pet_mood == "loved" || _kneading)
     {
         // Happy squint: two upside-down "v" shapes
         for (var _ls = -1; _ls <= 1; _ls += 2)
@@ -329,17 +367,24 @@ if (game_state != "instructions" && game_state != "credits" && game_state != "pr
     else
     {
         // Round eyes; lonely eyes look down toward the floor
-        var _look = (pet_mood == "lonely") ? 4 * _s : 0;
-        draw_circle(_fx - 32 * _s, _eye_y + _look, 9 * _s, false);
-        draw_circle(_fx + 32 * _s, _eye_y + _look, 9 * _s, false);
+        // A window glance turns both eyes up and to the left
+        var _look = ((pet_mood == "lonely") ? 4 * _s : 0) + _glance_dy;
+        draw_circle(_fx - 32 * _s + _glance_dx, _eye_y + _look, 9 * _s, false);
+        draw_circle(_fx + 32 * _s + _glance_dx, _eye_y + _look, 9 * _s, false);
         draw_set_color(c_white);
-        draw_circle(_fx - 29 * _s, _eye_y - 3 * _s + _look, 3 * _s, false);
-        draw_circle(_fx + 35 * _s, _eye_y - 3 * _s + _look, 3 * _s, false);
+        draw_circle(_fx - 29 * _s + _glance_dx, _eye_y - 3 * _s + _look, 3 * _s, false);
+        draw_circle(_fx + 35 * _s + _glance_dx, _eye_y - 3 * _s + _look, 3 * _s, false);
     }
 
     // Mouth
     draw_set_color(_c_ink);
-    if (pet_mood == "starving")
+    if (_stretch_shut)
+    {
+        // Big wake-up yawn while the stretch is at its fullest
+        var _yawn = (pet_stretch - 0.6) / 0.4;
+        draw_ellipse(_fx - 8 * _s, _cy + 9 * _s, _fx + 8 * _s, _cy + 13 * _s + 12 * _s * _yawn, false);
+    }
+    else if (pet_mood == "starving")
     {
         // Open, wobbly mouth with a drop of drool
         var _wobble = sin(anim_time * 6) * 1.5 * _s;

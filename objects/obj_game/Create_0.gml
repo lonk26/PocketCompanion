@@ -354,6 +354,51 @@ pet_cy       = 450;              // body ellipse centre
 pet_show_rug = true;
 pet_lean     = 0;                // sideways face offset while being petted
 
+// ---------------------------------------------------------------------------
+// Care room idle animations (cosmetic and silent; never saved, never touch
+// stats, coins, growth or input)
+//   "glance":  look toward the window, hold, look forward again
+//   "stretch": once when a nap ends by itself in the care room
+//   "knead":   alternate front paws on the rug (Happiness 75 or more)
+// Glance and knead start by themselves after a random 12-25 s idle wait.
+// Care reactions, Rest Mode and the celebration always win: any of them, a
+// menu, or leaving the care room clears the animation at once.
+// ---------------------------------------------------------------------------
+idle_anim          = "";        // "", "glance", "stretch" or "knead"
+idle_anim_time     = 0;         // seconds into the current animation
+idle_anim_last     = "";        // last glance or knead, so it is not repeated
+idle_anim_wait_min = 12;
+idle_anim_wait_max = 25;
+idle_anim_wait     = random_range(idle_anim_wait_min, idle_anim_wait_max);
+idle_anim_length   = { glance: 2.6, stretch: 1.8, knead: 2.1 };
+idle_knead_press   = 0.35;      // one paw press; 6 presses = 3 per paw
+idle_knead_min_happiness = 75;
+idle_stretch_pending = false;   // the nap just ended in the care room
+
+// Pose values for Draw GUI, filled in by update_pet_layout() (0 = normal)
+pet_glance  = 0;    // 0..1 eyes and head turned toward the window
+pet_stretch = 0;    // 0..1 front paws reaching forward
+pet_knead_l = 0;    // 0..1 left front paw lifted
+pet_knead_r = 0;    // 0..1 right front paw lifted
+
+// Stop any idle animation and start a fresh wait (menus, leaving the room,
+// switching profiles)
+idle_anim_clear = function()
+{
+    idle_anim = "";
+    idle_anim_time = 0;
+    idle_stretch_pending = false;
+    idle_anim_wait = random_range(idle_anim_wait_min, idle_anim_wait_max);
+};
+
+// 0 -> 1 -> 0 envelope: eases in over _in s, holds, eases out over _out s
+idle_anim_envelope = function(_t, _len, _in, _out)
+{
+    var _a = min(1, _t / _in, (_len - _t) / _out);
+    _a = clamp(_a, 0, 1);
+    return _a * _a * (3 - 2 * _a);   // smoothstep
+};
+
 update_pet_layout = function()
 {
     pet_x        = 430;
@@ -402,6 +447,43 @@ update_pet_layout = function()
     // out over the reaction, and the feet stay on the ground line.
     var _settle = 0;
     pet_lean = 0;
+    pet_glance  = 0;
+    pet_stretch = 0;
+    pet_knead_l = 0;
+    pet_knead_r = 0;
+    var _stretch_up = 0;
+    var _knead_bob  = 0;
+    if (game_state == "care" && idle_anim != "")
+    {
+        var _ilen = idle_anim_length[$ idle_anim];
+        if (idle_anim == "glance")
+        {
+            // Look up toward the window (to Mochi's left on screen)
+            pet_glance = idle_anim_envelope(idle_anim_time, _ilen, 0.4, 0.4);
+            pet_lean   = -8 * pet_scale * pet_glance;
+        }
+        else if (idle_anim == "stretch")
+        {
+            // Paws reach forward and the body lengthens, then settles back
+            pet_stretch = idle_anim_envelope(idle_anim_time, _ilen, 0.45, 0.5);
+            _stretch_up = pet_stretch;
+        }
+        else if (idle_anim == "knead")
+        {
+            // Paws take turns pressing the rug; the body bobs with each press
+            var _press = floor(idle_anim_time / idle_knead_press);
+            var _lift  = sin(frac(idle_anim_time / idle_knead_press) * pi);
+            if (_press mod 2 == 0)
+            {
+                pet_knead_l = _lift;
+            }
+            else
+            {
+                pet_knead_r = _lift;
+            }
+            _knead_bob = 1 - _lift;
+        }
+    }
     if (game_state == "care" && reaction_timer > 0)
     {
         var _t = clamp(1 - reaction_timer / reaction_duration, 0, 1);   // 0 -> 1 over the reaction
@@ -415,8 +497,8 @@ update_pet_layout = function()
         }
     }
 
-    pet_rx = (90 * pet_scale - _breathe * 0.5) * (1 + 0.05 * _settle);
-    pet_ry = (74 * pet_scale + _breathe) * (1 - 0.08 * _settle);
+    pet_rx = (90 * pet_scale - _breathe * 0.5) * (1 + 0.05 * _settle) * (1 - 0.04 * _stretch_up);
+    pet_ry = (74 * pet_scale + _breathe) * (1 - 0.08 * _settle) * (1 + 0.07 * _stretch_up) * (1 - 0.025 * _knead_bob);
     pet_cy = pet_ground - pet_ry - _hop;
 };
 
@@ -1678,6 +1760,8 @@ new_game_state = function()
     goal_moon_feasts            = 0;
     goal_rest_count             = 0;
     rest_nap_timer              = 0;
+    idle_anim_clear();
+    idle_anim_last              = "";
     goals_open                  = false;
     adopt_open                  = false;
     adult_celebration_dismissed = false;
