@@ -12,9 +12,11 @@
 # (retired) room loop to ..\audio_source\archive\ for comparison.
 # -Preview writes only the two music themes to ..\audio_source\preview\ for
 # listening, and leaves the files in audio_source\ untouched.
+# -Only writes just the named sounds and leaves every other file untouched:
+#   powershell -ExecutionPolicy Bypass -File tools\generate_audio.ps1 -Only snd_music_toy_dodge,snd_dodge_wall_bounce
 # The output is the same every time (fixed random seeds).
 
-param([switch]$Preview)
+param([switch]$Preview, [string[]]$Only)
 
 $ErrorActionPreference = 'Stop'
 $outDir = Join-Path (Split-Path -Parent $PSScriptRoot) 'audio_source'
@@ -602,6 +604,201 @@ public static class PcSynth
         EdgeFade(buf, 0.005);
         return buf;
     }
+
+    // ------------------------------------------------------------------
+    // Toy Dodge
+    // ------------------------------------------------------------------
+
+    // Arcade-style lead: a soft square wave (odd harmonics 1-9 at 1/n, so it
+    // stays mellow and band-limited) with a light vibrato that fades in.
+    public static void Chip(float[] buf, double start, int midi, double dur, double gain)
+    {
+        double f = MidiHz(midi);
+        int s0 = (int)Math.Round(start * SR);
+        int n = (int)((dur + 0.06) * SR);
+        double ph = 0;
+        for (int i = 0; i < n; i++)
+        {
+            double t = (double)i / SR;
+            double vib = 1.0 + 0.004 * Math.Sin(2 * Math.PI * 6.0 * t) * Math.Min(1.0, t / 0.15);
+            ph += 2 * Math.PI * f * vib / SR;
+            double v = 0;
+            for (int h = 1; h <= 9; h += 2)
+            {
+                if (f * h > 8000) break;
+                v += Math.Sin(h * ph) / h;
+            }
+            double env = Math.Min(1.0, t / 0.005) * (0.75 + 0.25 * Math.Exp(-t / 0.08));
+            if (t > dur) env *= Math.Max(0.0, 1.0 - (t - dur) / 0.06);
+            buf[Wrap(s0 + i, buf.Length)] += (float)(v * env * gain);
+        }
+    }
+
+    // Toy Dodge theme: 160 BPM, 16 bars in A minor (Am F C G, Am F Dm E).
+    // Kick on every beat, driving octave bass and the lead all start on the
+    // first beat, so the round has momentum straight away. The lead sits in
+    // the middle register with gaps, leaving room for the bounce and hit
+    // sounds. Every note and the reverb wrap around, so the loop is seamless.
+    public static float[] DodgeTheme()
+    {
+        double beat = 60.0 / 160.0;
+        double bar = 4 * beat;
+        float[] buf = new float[(int)Math.Round(16 * bar * SR)];
+
+        int[] roots = { 45, 45, 41, 41, 48, 48, 43, 43, 45, 45, 41, 41, 50, 50, 40, 40 };
+        int seed = 500;
+        for (int b = 0; b < 16; b++)
+        {
+            double bs = b * bar;
+            int r = roots[b] - 12;
+            // Driving bass: eighth notes, root and octave
+            for (int k = 0; k < 8; k++)
+            {
+                Bass(buf, bs + k * beat / 2, r + ((k % 2 == 1) ? 12 : 0), 0.42 * beat, 0.24);
+            }
+            // Drums: four-on-the-floor kick, clap on 2 and 4, off-beat ticks,
+            // and a short tick fill at the end of every fourth bar
+            for (int k = 0; k < 4; k++)
+            {
+                Kick(buf, bs + k * beat, (k % 2 == 0) ? 0.55 : 0.45);
+                Noise(buf, bs + (k + 0.5) * beat, 0, 0.10, seed++);
+            }
+            Noise(buf, bs + beat, 1, 0.24, seed++);
+            Noise(buf, bs + 3 * beat, 1, 0.24, seed++);
+            if (b % 4 == 3)
+            {
+                Noise(buf, bs + 3.25 * beat, 0, 0.08, seed++);
+                Noise(buf, bs + 3.75 * beat, 0, 0.08, seed++);
+            }
+            // Chord stabs on the "and" of 2 and 4
+            int[] triad;
+            switch (roots[b])
+            {
+                case 41: triad = new int[] { 57, 60, 65 }; break;   // F
+                case 48: triad = new int[] { 55, 60, 64 }; break;   // C
+                case 43: triad = new int[] { 55, 59, 62 }; break;   // G
+                case 50: triad = new int[] { 57, 62, 65 }; break;   // Dm
+                case 40: triad = new int[] { 56, 59, 64 }; break;   // E (G# leads home)
+                default: triad = new int[] { 57, 60, 64 }; break;   // Am
+            }
+            foreach (int note in triad)
+            {
+                Pluck(buf, bs + 1.5 * beat, note, 0.25 * beat, 0.06, 0.4, seed++);
+                Pluck(buf, bs + 3.5 * beat, note, 0.25 * beat, 0.06, 0.4, seed++);
+            }
+        }
+
+        // Lead melody: { bar, beat, midi, length in beats }
+        double[][] mel = {
+            new double[] { 0, 0.0, 76, 0.5 }, new double[] { 0, 0.5, 76, 0.5 }, new double[] { 0, 1.0, 72, 0.5 },
+            new double[] { 0, 1.5, 76, 0.5 }, new double[] { 0, 2.0, 79, 1.0 }, new double[] { 0, 3.0, 76, 0.5 },
+            new double[] { 0, 3.5, 74, 0.5 },
+            new double[] { 1, 0.0, 72, 0.5 }, new double[] { 1, 0.5, 74, 0.5 }, new double[] { 1, 1.0, 76, 1.5 },
+            new double[] { 1, 3.0, 69, 0.5 }, new double[] { 1, 3.5, 72, 0.5 },
+            new double[] { 2, 0.0, 77, 0.5 }, new double[] { 2, 0.5, 77, 0.5 }, new double[] { 2, 1.0, 72, 0.5 },
+            new double[] { 2, 1.5, 77, 0.5 }, new double[] { 2, 2.0, 81, 1.0 }, new double[] { 2, 3.0, 79, 0.5 },
+            new double[] { 2, 3.5, 77, 0.5 },
+            new double[] { 3, 0.0, 76, 0.5 }, new double[] { 3, 0.5, 77, 0.5 }, new double[] { 3, 1.0, 79, 1.5 },
+            new double[] { 3, 3.0, 72, 0.5 }, new double[] { 3, 3.5, 74, 0.5 },
+            new double[] { 4, 0.0, 79, 0.5 }, new double[] { 4, 0.5, 79, 0.5 }, new double[] { 4, 1.0, 76, 0.5 },
+            new double[] { 4, 1.5, 79, 0.5 }, new double[] { 4, 2.0, 84, 1.0 }, new double[] { 4, 3.0, 83, 0.5 },
+            new double[] { 4, 3.5, 81, 0.5 },
+            new double[] { 5, 0.0, 79, 0.5 }, new double[] { 5, 0.5, 76, 0.5 }, new double[] { 5, 1.0, 72, 1.5 },
+            new double[] { 5, 3.0, 74, 0.5 }, new double[] { 5, 3.5, 76, 0.5 },
+            new double[] { 6, 0.0, 79, 1.0 }, new double[] { 6, 1.0, 74, 0.5 }, new double[] { 6, 1.5, 79, 0.5 },
+            new double[] { 6, 2.0, 83, 0.5 }, new double[] { 6, 2.5, 81, 0.5 }, new double[] { 6, 3.0, 79, 0.5 },
+            new double[] { 6, 3.5, 74, 0.5 },
+            new double[] { 7, 0.0, 71, 0.5 }, new double[] { 7, 0.5, 74, 0.5 }, new double[] { 7, 1.0, 79, 0.5 },
+            new double[] { 7, 1.5, 83, 0.5 }, new double[] { 7, 2.0, 86, 1.5 },
+            new double[] { 8, 0.0, 81, 0.5 }, new double[] { 8, 0.5, 84, 0.5 }, new double[] { 8, 1.0, 81, 0.5 },
+            new double[] { 8, 1.5, 76, 0.5 }, new double[] { 8, 2.0, 72, 0.5 }, new double[] { 8, 2.5, 76, 0.5 },
+            new double[] { 8, 3.0, 81, 1.0 },
+            new double[] { 9, 0.0, 83, 0.5 }, new double[] { 9, 0.5, 84, 0.5 }, new double[] { 9, 1.0, 83, 0.5 },
+            new double[] { 9, 1.5, 81, 0.5 }, new double[] { 9, 2.0, 76, 1.5 }, new double[] { 9, 3.5, 76, 0.5 },
+            new double[] { 10, 0.0, 77, 0.5 }, new double[] { 10, 0.5, 81, 0.5 }, new double[] { 10, 1.0, 84, 0.5 },
+            new double[] { 10, 1.5, 81, 0.5 }, new double[] { 10, 2.0, 77, 0.5 }, new double[] { 10, 2.5, 72, 0.5 },
+            new double[] { 10, 3.0, 77, 1.0 },
+            new double[] { 11, 0.0, 79, 0.5 }, new double[] { 11, 0.5, 77, 0.5 }, new double[] { 11, 1.0, 76, 0.5 },
+            new double[] { 11, 1.5, 74, 0.5 }, new double[] { 11, 2.0, 72, 1.5 },
+            new double[] { 12, 0.0, 74, 0.5 }, new double[] { 12, 0.5, 77, 0.5 }, new double[] { 12, 1.0, 81, 0.5 },
+            new double[] { 12, 1.5, 86, 0.5 }, new double[] { 12, 2.0, 84, 1.0 }, new double[] { 12, 3.0, 81, 0.5 },
+            new double[] { 12, 3.5, 77, 0.5 },
+            new double[] { 13, 0.0, 79, 0.5 }, new double[] { 13, 0.5, 77, 0.5 }, new double[] { 13, 1.0, 74, 1.0 },
+            new double[] { 13, 2.0, 77, 0.5 }, new double[] { 13, 2.5, 79, 0.5 }, new double[] { 13, 3.0, 81, 1.0 },
+            new double[] { 14, 0.0, 80, 0.5 }, new double[] { 14, 0.5, 83, 0.5 }, new double[] { 14, 1.0, 88, 1.0 },
+            new double[] { 14, 2.0, 86, 0.5 }, new double[] { 14, 2.5, 83, 0.5 }, new double[] { 14, 3.0, 80, 0.5 },
+            new double[] { 14, 3.5, 83, 0.5 },
+            new double[] { 15, 0.0, 76, 0.25 }, new double[] { 15, 0.25, 80, 0.25 }, new double[] { 15, 0.5, 83, 0.25 },
+            new double[] { 15, 0.75, 88, 0.25 }, new double[] { 15, 1.0, 86, 1.0 }, new double[] { 15, 2.0, 83, 0.5 },
+            new double[] { 15, 2.5, 80, 0.5 }, new double[] { 15, 3.0, 76, 0.5 }, new double[] { 15, 3.5, 80, 0.5 }
+        };
+        foreach (double[] m in mel)
+        {
+            Chip(buf, m[0] * bar + m[1] * beat, (int)m[2], m[3] * beat * 0.85, 0.16);
+        }
+
+        float[] wet = LoopReverb(buf, 0.3, 0.8, 0.68);
+        RemoveDc(wet);
+        Normalize(wet, 0.55);
+        return wet;
+    }
+
+    // Wall bounce: a soft, rubbery "bup". A short sine that drops in pitch,
+    // with a tiny low-passed tap at the front. Quiet and only 70 ms long.
+    public static float[] WallBounce()
+    {
+        var rnd = new Random(4242);
+        float[] buf = new float[(int)(0.07 * SR)];
+        double ph = 0, lp = 0;
+        for (int i = 0; i < buf.Length; i++)
+        {
+            double t = (double)i / SR;
+            double hz = 260 + 520 * Math.Exp(-t / 0.012);              // 780 Hz down to ~260 Hz
+            ph += 2 * Math.PI * hz / SR;
+            double env = Math.Min(1.0, t / 0.0015) * Math.Exp(-t / 0.018);
+            lp += 0.25 * ((rnd.NextDouble() * 2 - 1) - lp);
+            double tap = lp * Math.Exp(-t / 0.004);
+            buf[i] = (float)(Math.Sin(ph) * env + 0.5 * tap);
+        }
+        RemoveDc(buf);
+        Normalize(buf, 0.6);
+        EdgeFade(buf, 0.002);
+        return buf;
+    }
+
+    // Player hit: a cartoon "bonk". A low thump, a mid noise smack and a
+    // wobbly tone that falls, so it reads clearly over the music and is
+    // obviously different from the light wall bounce.
+    public static float[] PlayerHit()
+    {
+        var rnd = new Random(777);
+        float[] buf = new float[(int)(0.5 * SR)];
+        double phThump = 0, phBonk = 0, lp = 0, prev = 0;
+        for (int i = 0; i < buf.Length; i++)
+        {
+            double t = (double)i / SR;
+            // Thump: 180 Hz falling to 60 Hz
+            double hzT = 60 + 120 * Math.Exp(-t / 0.03);
+            phThump += 2 * Math.PI * hzT / SR;
+            double thump = Math.Sin(phThump) * Math.Min(1.0, t / 0.002) * Math.Exp(-t / 0.09);
+            // Smack: band-passed noise, very short
+            double x = rnd.NextDouble() * 2 - 1;
+            lp += 0.4 * (x - lp);
+            double band = lp - prev * 0.8; prev = lp;
+            double smack = band * Math.Exp(-t / 0.015);
+            // Bonk: 620 Hz sliding down to 330 Hz with a quick wobble
+            double hzB = 330 + 290 * Math.Exp(-t / 0.12);
+            hzB *= 1.0 + 0.03 * Math.Sin(2 * Math.PI * 18 * t) * Math.Exp(-t / 0.15);
+            phBonk += 2 * Math.PI * hzB / SR;
+            double bonk = (Math.Sin(phBonk) + 0.3 * Math.Sin(2 * phBonk))
+                        * Math.Min(1.0, t / 0.003) * Math.Exp(-t / 0.14);
+            buf[i] = (float)(0.9 * thump + 0.6 * smack + 0.55 * bonk);
+        }
+        RemoveDc(buf);
+        Normalize(buf, 0.8);
+        EdgeFade(buf, 0.004);
+        return buf;
+    }
 }
 '@
 
@@ -618,21 +815,35 @@ if ($Preview) {
     return
 }
 
-$files = [ordered]@{
-    'snd_music_loop'      = [PcSynth]::RoomTheme()
-    'snd_music_toy_catch' = [PcSynth]::ToyTheme()
-    'snd_feed_crunch'  = [PcSynth]::Crunch()
-    'snd_pet_chime'    = [PcSynth]::PetChime()
-    'snd_rest_tone'    = [PcSynth]::RestTone()
-    'snd_toy_pop'      = [PcSynth]::Pop()
-    'snd_reward_chime' = [PcSynth]::RewardChime()
-    'snd_grow_sting'   = [PcSynth]::GrowSting()
+# Each sound is only built when it is written, so -Only skips the rest
+$makers = [ordered]@{
+    'snd_music_loop'        = { [PcSynth]::RoomTheme() }
+    'snd_music_toy_catch'   = { [PcSynth]::ToyTheme() }
+    'snd_music_toy_dodge'   = { [PcSynth]::DodgeTheme() }
+    'snd_feed_crunch'       = { [PcSynth]::Crunch() }
+    'snd_pet_chime'         = { [PcSynth]::PetChime() }
+    'snd_rest_tone'         = { [PcSynth]::RestTone() }
+    'snd_toy_pop'           = { [PcSynth]::Pop() }
+    'snd_reward_chime'      = { [PcSynth]::RewardChime() }
+    'snd_grow_sting'        = { [PcSynth]::GrowSting() }
+    'snd_dodge_wall_bounce' = { [PcSynth]::WallBounce() }
+    'snd_dodge_player_hit'  = { [PcSynth]::PlayerHit() }
 }
-foreach ($name in $files.Keys) {
+if ($Only) {
+    # With -File, "a,b" arrives as one string: split it into names
+    $Only = @($Only | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    foreach ($name in $Only) {
+        if (-not $makers.Contains($name)) { throw "Unknown sound: $name" }
+    }
+}
+foreach ($name in $makers.Keys) {
+    if ($Only -and ($Only -notcontains $name)) { continue }
+    $buf = & $makers[$name]
     $path = Join-Path $outDir ($name + '.wav')
-    [PcSynth]::WriteWav($path, $files[$name])
-    '{0,-20} {1,6:N2} s  {2}' -f $name, ($files[$name].Length / 44100.0), $path
+    [PcSynth]::WriteWav($path, $buf)
+    '{0,-22} {1,6:N2} s  {2}' -f $name, ($buf.Length / 44100.0), $path
 }
+if ($Only) { return }
 
 # The first room loop, kept only for comparison (not imported into the game)
 $archiveDir = Join-Path $outDir 'archive'

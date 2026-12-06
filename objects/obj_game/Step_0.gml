@@ -23,6 +23,7 @@ if (!leave_prompt_open)
     rest_cooldown_timer = max(0, rest_cooldown_timer - _dt);
 }
 save_message_timer = max(0, save_message_timer - _dt);
+sfx_bounce_timer   = max(0, sfx_bounce_timer - _dt);
 
 // ---------------------------------------------------------------------------
 // Button labels and availability that depend on the current state
@@ -66,6 +67,9 @@ else
 {
     _care_buttons[3].label = "Play";
 }
+// Start needs enough Energy for the chosen game (charged only when pressed)
+screen_buttons.toy_ready[0].enabled = toy_game_affordable(toy_game_info(toy_game));
+
 // Mute Music follows the same Music setting as the Audio menu switch
 for (var _mb = 0; _mb < array_length(_care_buttons); _mb++)
 {
@@ -174,9 +178,36 @@ else if (_modal)
     debug_hover_index = -1;
     // The reset confirmation replaces the sliders and buttons while it shows
     var _dbg_list = debug_reset_confirm ? debug_confirm_buttons : debug_buttons;
+
+    // Coins box: while it has focus, typing goes into keyboard_string (which
+    // also handles Backspace). Only digits are kept, up to six of them, so the
+    // box always holds a whole number from 0 to 999999 (or is empty).
+    if (debug_coins_focus && !debug_reset_confirm)
+    {
+        var _dbg_typed = string_digits(keyboard_string);
+        if (string_length(_dbg_typed) > string_length(string(debug_coins_max)))
+        {
+            _dbg_typed = string_copy(_dbg_typed, 1, string_length(string(debug_coins_max)));
+        }
+        debug_coins_text = _dbg_typed;
+        if (keyboard_string != _dbg_typed)
+        {
+            keyboard_string = _dbg_typed;
+        }
+        if (keyboard_check_pressed(vk_enter))
+        {
+            debug_coins_focus = false;
+        }
+    }
+    var _dbg_coins_ok = (debug_coins_text != "");
+
     for (var _d = 0; _d < array_length(_dbg_list); _d++)
     {
         var _db = _dbg_list[_d];
+        if (_db.action == "dbg_apply" && !_dbg_coins_ok)
+        {
+            continue;       // Apply waits for a number in the Coins box
+        }
         if (point_in_rectangle(_mx, _my, _db.x1, _db.y1, _db.x2, _db.y2))
         {
             debug_hover_index = _d;
@@ -187,7 +218,7 @@ else if (_modal)
     var _over_track = -1;
     for (var _row = 0; _row < 3 && !debug_reset_confirm; _row++)
     {
-        var _track_y = debug_label_y[_row] + 40;
+        var _track_y = debug_label_y[_row] + debug_track_dy;
         if (point_in_rectangle(_mx, _my, debug_track_x1 - 12, _track_y - 16, debug_track_x2 + 12, _track_y + 16))
         {
             _over_track = _row;
@@ -206,15 +237,34 @@ else if (_modal)
             // Same as Cancel
             debug_panel_open = false;
             debug_drag_row = -1;
+            debug_coins_focus = false;
         }
     }
     else if (mouse_check_button_pressed(mb_left))
     {
+        // Any click outside the Coins box takes the focus away from it
+        if (debug_hover_index < 0 || _dbg_list[debug_hover_index].action != "dbg_coins")
+        {
+            debug_coins_focus = false;
+        }
         if (debug_hover_index >= 0)
         {
             var _pressed = _dbg_list[debug_hover_index];
             switch (_pressed.action)
             {
+                case "dbg_stage":
+                    debug_stage = _pressed.row;
+                    break;
+
+                case "dbg_coins":
+                    debug_coins_focus = true;
+                    keyboard_string = debug_coins_text;
+                    break;
+
+                case "dbg_cooldown":
+                    debug_clear_cooldown = !debug_clear_cooldown;
+                    break;
+
                 case "dbg_minus":
                     debug_values[_pressed.row] = max(0, debug_values[_pressed.row] - 1);
                     break;
@@ -229,15 +279,45 @@ else if (_modal)
                     fullness  = clamp(debug_values[0], stat_min, stat_max);
                     happiness = clamp(debug_values[1], stat_min, stat_max);
                     energy    = clamp(debug_values[2], stat_min, stat_max);
+
+                    // Stage, only if a different one was picked (picking the
+                    // current stage keeps its growth progress). growth_seconds
+                    // drives Mochi's look, the growth bar and the Toy Dodge
+                    // unlock, so all three follow. Mochi starts at the very
+                    // beginning of the stage. The growth check further down
+                    // this Step sees no stage change, so no growth message,
+                    // hop or sting plays, and an applied Adult is marked as
+                    // already celebrated so the celebration does not open.
+                    if (debug_stage != growth_stage_index(growth_seconds))
+                    {
+                        var _stage_starts = [0, growth_juvenile_seconds, growth_adult_seconds];
+                        growth_seconds = _stage_starts[debug_stage];
+                        adult_celebration_dismissed = (debug_stage == 2);
+                        celebration_open = false;
+                    }
+
+                    // Coins: exactly the typed whole number
+                    coins = clamp(floor(real(debug_coins_text)), 0, debug_coins_max);
+
+                    // Shared Toy Catch / Toy Dodge reward cooldown only; the
+                    // food and care cooldowns are left as they are
+                    if (debug_clear_cooldown)
+                    {
+                        toy_cooldown_timer = 0;
+                    }
+
                     debug_panel_open = false;
                     debug_drag_row = -1;
-                    _save_now = true;
+                    debug_coins_focus = false;
+                    _save_now = true;       // unsaved until Save Game
                     break;
 
                 case "dbg_cancel":
-                    // Discard the working copy; real stats are untouched
+                    // Discard the working copy; real stats, stage, coins and
+                    // cooldown are untouched
                     debug_panel_open = false;
                     debug_drag_row = -1;
+                    debug_coins_focus = false;
                     break;
 
                 case "dbg_reset":
@@ -698,11 +778,32 @@ else if (game_state == "profiles")
 }
 else
 {
+    // Minigame chooser: a card can be picked once its game is unlocked.
+    // Looking costs nothing; Energy is only charged by Start.
+    toy_choose_hover = -1;
+    if (game_state == "toy_choose" && hover_action == "")
+    {
+        for (var _tg = 0; _tg < array_length(toy_games); _tg++)
+        {
+            var _tg_x1 = toy_choose_card_x[_tg];
+            if (point_in_rectangle(_mx, _my, _tg_x1, toy_choose_card_y1, _tg_x1 + toy_choose_card_w, toy_choose_card_y2))
+            {
+                toy_choose_hover = _tg;
+                if (toy_game_unlocked(toy_games[_tg]))
+                {
+                    hover_action = "toy_pick";      // locked cards cannot be clicked
+                }
+                break;
+            }
+        }
+    }
+
     if (keyboard_check_pressed(vk_escape))
     {
         switch (game_state)
         {
-            case "toy_ready":   _action = "toy_cancel"; break;
+            case "toy_choose":  _action = "toy_cancel"; break;
+            case "toy_ready":   _action = "toy_back";   break;
             case "toy_play":    _action = "toy_quit";   break;
             case "toy_results": _action = "toy_done";   break;
         }
@@ -832,7 +933,8 @@ switch (_action)
         break;
 
     case "play":
-        game_state = "toy_ready";
+        // Minigame chooser first; nothing is charged until Start
+        game_state = "toy_choose";
         break;
 
     case "dbg_open":
@@ -844,6 +946,11 @@ switch (_action)
             debug_values = [round(fullness), round(happiness), round(energy)];
             debug_drag_row = -1;
             debug_hover_index = -1;
+            // Working copies of the stage, coins and cooldown choice
+            debug_stage = growth_stage_index(growth_seconds);
+            debug_coins_text = string(coins);
+            debug_coins_focus = false;
+            debug_clear_cooldown = false;
         }
         break;
 
@@ -877,10 +984,39 @@ switch (_action)
         }
         break;
 
-    // --- Toy Catch ---------------------------------------------------------
+    // --- Minigames (Toy Catch and Toy Dodge) --------------------------------
+    case "toy_pick":
+        if (toy_choose_hover >= 0 && toy_game_unlocked(toy_games[toy_choose_hover]))
+        {
+            toy_game = toy_games[toy_choose_hover].id;
+            game_state = "toy_ready";
+        }
+        break;
+
+    case "toy_back":
+        // Ready screen back to the chooser: nothing was charged
+        game_state = "toy_choose";
+        break;
+
     case "toy_start":
+        // The chosen game's Energy is charged once, here, for reward and
+        // practice rounds alike. The button is disabled below the cost; this
+        // repeats the check so a click can never start a round without it.
+        var _start_info = toy_game_info(toy_game);
+        if (!toy_game_unlocked(_start_info) || !toy_game_affordable(_start_info))
+        {
+            break;
+        }
+        energy = clamp(energy - _start_info.energy, stat_min, stat_max);
+        _save_now = true;       // marks unsaved changes (manual saves only)
+
         // Practice or reward is decided here and never changes mid-round
         toy_is_practice      = (toy_cooldown_timer > 0);
+        hop_timer            = 0;
+        if (toy_game == "dodge")
+        {
+            dodge_reset_round();
+        }
         toy_score            = 0;
         toy_time_left        = toy_round_seconds;
         toy_elapsed          = 0;
@@ -901,8 +1037,11 @@ switch (_action)
         break;
 
     case "toy_quit":
-        // Unfinished round: no rewards and no cooldown
+        // Unfinished round: no rewards and no cooldown. The Energy paid at
+        // Start stays spent.
         toys = [];
+        dodge_toys = [];
+        dodge_pending = undefined;
         game_state = "care";
         set_reaction("Round stopped early, so no rewards this time.", "okay", false);
         break;
@@ -933,7 +1072,7 @@ if (game_state != _state_before)
 // ---------------------------------------------------------------------------
 // Toy Catch round update (only while a round is running)
 // ---------------------------------------------------------------------------
-if (game_state == "toy_play" && _state_before == "toy_play")
+if (game_state == "toy_play" && _state_before == "toy_play" && toy_game == "catch")
 {
     toy_elapsed   += _dt;
     toy_time_left -= _dt;
@@ -1059,6 +1198,184 @@ if (game_state == "toy_play" && _state_before == "toy_play")
 }
 
 // ---------------------------------------------------------------------------
+// Toy Dodge round update (only while a round is running)
+// ---------------------------------------------------------------------------
+if (game_state == "toy_play" && _state_before == "toy_play" && toy_game == "dodge")
+{
+    dodge_elapsed += _dt;
+
+    // Move Mochi with WASD or the arrow keys. Diagonals are normalised so
+    // they are no faster, and Mochi always stays inside the walls.
+    var _dprev_x = dodge_x;
+    var _dprev_y = dodge_y;
+    var _dmx = (keyboard_check(ord("D")) || keyboard_check(vk_right))
+             - (keyboard_check(ord("A")) || keyboard_check(vk_left));
+    var _dmy = (keyboard_check(ord("S")) || keyboard_check(vk_down))
+             - (keyboard_check(ord("W")) || keyboard_check(vk_up));
+    var _dlen = point_distance(0, 0, _dmx, _dmy);
+    if (_dlen > 0)
+    {
+        var _dbounds = dodge_mochi_bounds();
+        dodge_x = clamp(dodge_x + _dmx / _dlen * dodge_mochi_speed * _dt, _dbounds.x1, _dbounds.x2);
+        dodge_y = clamp(dodge_y + _dmy / _dlen * dodge_mochi_speed * _dt, _dbounds.y1, _dbounds.y2);
+    }
+
+    // Speed ramp: every toy (and the waiting one) is rescaled to this frame's
+    // speed. The change per frame is tiny, so it is a smooth, steady rise from
+    // dodge_ramp_start to dodge_ramp_end, then a hold. Bounces keep the
+    // direction change but never change the speed (see dodge_set_velocity).
+    var _new_speed = dodge_speed_at(dodge_elapsed);
+    if (_new_speed != dodge_speed_now)
+    {
+        var _speed_k = _new_speed / dodge_speed_now;
+        for (var _dvs = 0; _dvs < array_length(dodge_toys); _dvs++)
+        {
+            dodge_toys[_dvs].vx *= _speed_k;
+            dodge_toys[_dvs].vy *= _speed_k;
+        }
+        if (!is_undefined(dodge_pending))
+        {
+            dodge_pending.vx *= _speed_k;
+            dodge_pending.vy *= _speed_k;
+        }
+        dodge_speed_now = _new_speed;
+    }
+
+    // New toys at the fixed round times in dodge_spawn_times. The entry
+    // marker appears dodge_warn_seconds before each, at a spot chosen far
+    // from Mochi; if Mochi walks up to it, the toy waits until Mochi moves
+    // off. A late toy does not shift the times of the ones after it.
+    if (dodge_spawn_index < array_length(dodge_spawn_times))
+    {
+        var _due = dodge_spawn_times[dodge_spawn_index];
+        if (is_undefined(dodge_pending) && dodge_elapsed >= _due - dodge_warn_seconds)
+        {
+            dodge_pending = dodge_make_toy();
+        }
+        if (!is_undefined(dodge_pending) && dodge_elapsed >= _due)
+        {
+            var _clear_cy = dodge_y - 74 * dodge_mochi_scale;
+            if (point_distance(dodge_pending.x, dodge_pending.y, dodge_x, _clear_cy) >= dodge_entry_clear)
+            {
+                array_push(dodge_toys, dodge_pending);
+                dodge_pending = undefined;
+                dodge_spawn_index += 1;
+                play_sfx(snd_toy_pop, sfx_gain_pop, 0.08);
+            }
+        }
+    }
+
+    // Move the toys and check for a bump. Toys and Mochi move together in
+    // small sub-steps, so a long frame cannot skip through a wall or past
+    // Mochi. Mochi's body ellipse is the one drawn this frame.
+    update_pet_layout();
+    var _d_cy_off = pet_cy - pet_ground;
+    var _d_mmove  = point_distance(_dprev_x, _dprev_y, dodge_x, dodge_y);
+    var _d_substeps = max(1, ceil(max(dodge_speed_now * _dt, _d_mmove) / (dodge_hit_radius * 0.5)));
+    var _din = dodge_inner;
+    var _dr  = dodge_toy_radius;
+    var _d_hit = false;
+    for (var _dsub = 1; _dsub <= _d_substeps && !_d_hit; _dsub++)
+    {
+        var _dfrac = _dsub / _d_substeps;
+        var _dbody_x  = lerp(_dprev_x, dodge_x, _dfrac);
+        var _dbody_cy = lerp(_dprev_y, dodge_y, _dfrac) + _d_cy_off;
+        for (var _dti = 0; _dti < array_length(dodge_toys); _dti++)
+        {
+            var _dtoy = dodge_toys[_dti];
+            _dtoy.x += _dtoy.vx * _dt / _d_substeps;
+            _dtoy.y += _dtoy.vy * _dt / _d_substeps;
+
+            // Walls: push back inside and note which way it must now travel
+            var _wall_x = 0;
+            var _wall_y = 0;
+            if (_dtoy.x - _dr < _din.x1)      { _dtoy.x = _din.x1 + _dr; _wall_x = 1; }
+            else if (_dtoy.x + _dr > _din.x2) { _dtoy.x = _din.x2 - _dr; _wall_x = -1; }
+            if (_dtoy.y - _dr < _din.y1)      { _dtoy.y = _din.y1 + _dr; _wall_y = 1; }
+            else if (_dtoy.y + _dr > _din.y2) { _dtoy.y = _din.y2 - _dr; _wall_y = -1; }
+            if (_wall_x != 0 || _wall_y != 0)
+            {
+                // Reflect off the wall (both walls in a corner), then turn a
+                // little at random. dodge_set_velocity keeps the speed fixed,
+                // forces the inward direction and stops shallow angles.
+                var _rvx = (_wall_x != 0) ? abs(_dtoy.vx) * _wall_x : _dtoy.vx;
+                var _rvy = (_wall_y != 0) ? abs(_dtoy.vy) * _wall_y : _dtoy.vy;
+                dodge_set_velocity(_dtoy,
+                    point_direction(0, 0, _rvx, _rvy) + random_range(-dodge_bounce_jitter, dodge_bounce_jitter),
+                    _wall_x, _wall_y);
+                // One soft bounce sound at most every sfx_bounce_gap seconds,
+                // shared by all toys, so bunched bounces stay quiet
+                if (sfx_bounce_timer <= 0)
+                {
+                    play_sfx(snd_dodge_wall_bounce, sfx_gain_bounce, 0.06);
+                    sfx_bounce_timer = sfx_bounce_gap;
+                }
+            }
+        }
+
+        // Toy against toy: every pair once per sub-step (silent for now)
+        var _dcount = array_length(dodge_toys);
+        for (var _dpa = 0; _dpa < _dcount - 1; _dpa++)
+        {
+            for (var _dpb = _dpa + 1; _dpb < _dcount; _dpb++)
+            {
+                dodge_toys_collide(dodge_toys[_dpa], dodge_toys[_dpb]);
+            }
+        }
+
+        // Then Mochi: the first toy touching the body ends the round
+        for (var _dth = 0; _dth < _dcount; _dth++)
+        {
+            var _htoy = dodge_toys[_dth];
+            if (dodge_hits_pet(_htoy.x, _htoy.y, dodge_hit_radius, _dbody_x, _dbody_cy))
+            {
+                _d_hit = true;
+                break;
+            }
+        }
+    }
+    for (var _dsp = 0; _dsp < array_length(dodge_toys); _dsp++)
+    {
+        dodge_toys[_dsp].spin += 120 * _dt;
+    }
+
+    // One bump ends the round. The reward is worked out and paid exactly once,
+    // here, and the results screen shows these same amounts.
+    if (_d_hit)
+    {
+        // The search stops at the first toy that touches Mochi, and the round
+        // ends here, so the impact plays once even if two toys hit together
+        play_sfx(snd_dodge_player_hit, sfx_gain_hit, 0);
+        game_state = "toy_results";
+        hover_action = "";
+        dodge_pending = undefined;
+        if (!toy_rewards_applied)
+        {
+            toy_rewards_applied = true;
+            var _d_reward_steps = toy_is_practice ? 0 : dodge_steps_for(dodge_elapsed);
+            var _d_coins = _d_reward_steps * dodge_coins_per_step;
+            toy_reward_coins     = _d_coins;
+            toy_reward_happiness = 0;
+            toy_coins_before     = coins;
+            coins                = toy_coins_before + _d_coins;
+            toy_coins_after      = coins;
+            if (_d_coins > 0)
+            {
+                var _d_happy_before = happiness;
+                happiness = clamp(happiness + _d_reward_steps * dodge_happiness_per_step, stat_min, stat_max);
+                toy_reward_happiness = happiness - _d_happy_before;   // actual increase
+                toy_cooldown_timer = toy_cooldown_seconds;
+                play_sfx(snd_reward_chime, sfx_gain_reward, 0);
+                _save_now = true;
+            }
+            show_debug_message("Toy Dodge payout: survived " + string_format(dodge_elapsed, 1, 1)
+                + "s, practice " + string(toy_is_practice)
+                + ", coins " + string(toy_coins_before) + " -> " + string(toy_coins_after));
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Gentle stat decline, only while the care screen is open
 // (paused on the menus, during Toy Catch, while Test Stats, the Food Menu or the
 // Decor Shop is open and during the Adult celebration)
@@ -1149,7 +1466,8 @@ var _average = (fullness + happiness + energy) / 3;
 // Priority: starving always shows (even over a care reaction), then a short
 // care reaction, then the first low need in the same order as the idle
 // message below: Fullness, then Energy, then Happiness.
-if (game_state == "toy_ready" || game_state == "toy_play" || game_state == "toy_results" || celebration_open)
+if (game_state == "toy_choose" || game_state == "toy_ready" || game_state == "toy_play"
+    || game_state == "toy_results" || celebration_open)
 {
     pet_mood = "happy";
 }

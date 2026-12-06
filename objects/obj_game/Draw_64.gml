@@ -153,7 +153,27 @@ draw_set_color(_c_pot);
 draw_line_width(728, 418, 792, 418, 2);
 
 // ---------------------------------------------------------------------------
-// Pet (title, care and Toy Catch screens)
+// Toy Dodge arena (under Mochi and the toys): a play mat inside four walls,
+// green for a reward round and blue for practice, like the Toy Catch screens
+// ---------------------------------------------------------------------------
+if (game_state == "toy_play" && toy_game == "dodge")
+{
+    var _da = dodge_arena;
+    var _dn = dodge_inner;
+    draw_set_color(toy_is_practice ? _c_practice_bg : _c_reward_bg);
+    draw_rectangle(_dn.x1, _dn.y1, _dn.x2, _dn.y2, false);
+    draw_set_color(_c_wood);
+    draw_rectangle(_da.x1, _da.y1, _da.x2, _dn.y1, false);     // top wall
+    draw_rectangle(_da.x1, _dn.y2, _da.x2, _da.y2, false);     // bottom wall
+    draw_rectangle(_da.x1, _da.y1, _dn.x1, _da.y2, false);     // left wall
+    draw_rectangle(_dn.x2, _da.y1, _da.x2, _da.y2, false);     // right wall
+    draw_set_color(_c_ink);
+    draw_rectangle(_da.x1, _da.y1, _da.x2, _da.y2, true);
+    draw_rectangle(_dn.x1, _dn.y1, _dn.x2, _dn.y2, true);
+}
+
+// ---------------------------------------------------------------------------
+// Pet (title, care and minigame screens)
 // ---------------------------------------------------------------------------
 if (game_state != "instructions" && game_state != "credits" && game_state != "profiles")
 {
@@ -477,11 +497,14 @@ switch (game_state)
                 "Pet: +" + string(pet_amount) + " Happiness. Rest: +" + string(rest_amount) + " Energy. " +
                 "Paid food, Pet and Rest each need a " + string(care_cooldown_seconds) + "-second break.\n" +
                 "At 0 Fullness " + pet_name + " is starving and loses Happiness faster. Any meal fixes it.\n\n" +
-                "Play: Toy Catch! Move with A/D or the arrow keys and catch toys for " + string(toy_round_seconds) +
-                " seconds: +" + string(toy_coins_per_toy) + " coin and +" + string(toy_happiness_per_toy) +
-                " Happiness each (up to " + string(toy_coin_cap) + " coins and " + string(toy_happiness_cap) +
-                " Happiness). After a rewarded round, Play is practice only for " + string(toy_cooldown_seconds) +
-                " seconds. Esc leaves a round with no rewards.\n\n" +
+                "Play: Toy Catch (" + string(toy_games[0].energy) + " Energy, A/D) pays +" + string(toy_coins_per_toy) +
+                " coin and +" + string(toy_happiness_per_toy) + " Happiness per toy, up to " + string(toy_coin_cap) +
+                " and " + string(toy_happiness_cap) + ". Toy Dodge (" + string(toy_games[1].energy) +
+                " Energy, Juvenile+, WASD) pays +" + string(dodge_coins_per_step) + " coins and +" +
+                string(dodge_happiness_per_step) + " Happiness per " + string(dodge_reward_step) + "s survived, up to " +
+                string(dodge_coins_per_step * dodge_reward_steps_max) + " and " +
+                string(dodge_happiness_per_step * dodge_reward_steps_max) + ". Rewards then pause for " +
+                string(toy_cooldown_seconds) + "s in both. Esc: no rewards.\n\n" +
                 "Grow: on the care screen, keep every need at " + string(growth_min_stat) + " or more and " + pet_name +
                 " grows from Baby to Juvenile (" + string(growth_juvenile_seconds) + "s) to Adult (" +
                 string(growth_adult_seconds) + "s). Needs go down only on the care screen.";
@@ -790,8 +813,8 @@ switch (game_state)
         draw_set_color(_c_ink);
         break;
 
-    // --- Toy Catch: ready screen -------------------------------------------
-    case "toy_ready":
+    // --- Minigame chooser ---------------------------------------------------
+    case "toy_choose":
         draw_set_alpha(0.95);
         draw_set_color(_c_panel);
         draw_roundrect_ext(300, 50, 960, 560, 24, 24, false);
@@ -801,14 +824,111 @@ switch (game_state)
 
         draw_set_halign(fa_center);
         draw_set_valign(fa_middle);
-        draw_heading(630, 105, "Toy Catch", 3);
+        draw_heading(630, 100, "Choose a Game", 3);
+        draw_text_transformed(630, 152, pet_name + "'s Energy: " + string(round(energy)) + " / " + string(stat_max)
+            + ((toy_cooldown_timer > 0) ? "     Rewards in " + string(ceil(toy_cooldown_timer)) + "s" : ""), 1.2, 1.2, 0);
+
+        for (var _gc = 0; _gc < array_length(toy_games); _gc++)
+        {
+            var _gi      = toy_games[_gc];
+            var _g_open  = toy_game_unlocked(_gi);
+            var _g_hot   = _g_open && (_gc == toy_choose_hover);
+            var _g_x1    = toy_choose_card_x[_gc];
+            var _g_x2    = _g_x1 + toy_choose_card_w;
+            var _g_y1    = toy_choose_card_y1;
+            var _g_y2    = toy_choose_card_y2;
+            var _g_cx    = (_g_x1 + _g_x2) / 2;
+
+            // Card: lifted on hover, grey while locked
+            draw_set_color(!_g_open ? _c_bar_back : (_g_hot ? _c_button_hi : c_white));
+            draw_roundrect_ext(_g_x1, _g_y1, _g_x2, _g_y2, 18, 18, false);
+            draw_set_color(!_g_open ? _c_disabled_text : (_g_hot ? _c_accent : _c_ink));
+            draw_roundrect_ext(_g_x1, _g_y1, _g_x2, _g_y2, 18, 18, true);
+            if (_g_hot)
+            {
+                draw_roundrect_ext(_g_x1 + 1, _g_y1 + 1, _g_x2 - 1, _g_y2 - 1, 17, 17, true);
+                draw_roundrect_ext(_g_x1 + 2, _g_y1 + 2, _g_x2 - 2, _g_y2 - 2, 16, 16, true);
+            }
+
+            // Small picture: falling toys for Catch, a walled box for Dodge
+            var _pic_y = _g_y1 + 62;
+            if (_gi.id == "catch")
+            {
+                draw_set_color(_g_open ? _c_happiness : _c_disabled_text);
+                draw_circle(_g_cx - 34, _pic_y - 16, 14, false);
+                draw_set_color(_g_open ? _c_energy : _c_disabled_text);
+                draw_circle(_g_cx + 30, _pic_y + 6, 14, false);
+                draw_set_color(_c_ink);
+                draw_circle(_g_cx - 34, _pic_y - 16, 14, true);
+                draw_circle(_g_cx + 30, _pic_y + 6, 14, true);
+                draw_line_width(_g_cx - 34, _pic_y + 4, _g_cx - 34, _pic_y + 22, 2);
+                draw_line_width(_g_cx + 30, _pic_y + 26, _g_cx + 30, _pic_y + 38, 2);
+            }
+            else
+            {
+                draw_set_color(_g_open ? _c_wood : _c_disabled_text);
+                draw_rectangle(_g_cx - 60, _pic_y - 34, _g_cx + 60, _pic_y + 34, false);
+                draw_set_color(_g_open ? _c_reward_bg : c_white);
+                draw_rectangle(_g_cx - 54, _pic_y - 28, _g_cx + 54, _pic_y + 28, false);
+                draw_set_color(_g_open ? _c_fullness : _c_disabled_text);
+                draw_circle(_g_cx - 22, _pic_y - 8, 10, false);
+                draw_set_color(_c_ink);
+                draw_circle(_g_cx - 22, _pic_y - 8, 10, true);
+                draw_rectangle(_g_cx - 60, _pic_y - 34, _g_cx + 60, _pic_y + 34, true);
+                draw_line_width(_g_cx - 12, _pic_y + 2, _g_cx + 18, _pic_y + 20, 2);
+            }
+
+            draw_set_halign(fa_center);
+            draw_set_valign(fa_middle);
+            draw_set_color(_g_open ? _c_ink : _c_disabled_text);
+            draw_heading(_g_cx, _g_y1 + 132, _gi.name, 2);
+            draw_text_ext_transformed(_g_cx, _g_y1 + 172, _gi.blurb, 18, (toy_choose_card_w - 30) / 1.05, 1.05, 1.05, 0);
+
+            // Energy cost, or the unlock stage while locked
+            if (_g_open)
+            {
+                var _g_short = !toy_game_affordable(_gi);
+                draw_set_color(_g_short ? _c_accent : _c_energy);
+                draw_text_transformed(_g_cx, _g_y2 - 26, string(_gi.energy) + " Energy", 1.4, 1.4, 0);
+            }
+            else
+            {
+                draw_set_color(_c_disabled_text);
+                draw_text_transformed(_g_cx, _g_y2 - 26, "Unlocks at " + growth_stage_names[_gi.unlock_stage], 1.3, 1.3, 0);
+            }
+        }
+        draw_set_color(_c_ink);
+        break;
+
+    // --- Minigame ready screen (Toy Catch or Toy Dodge) ---------------------
+    case "toy_ready":
+        draw_set_alpha(0.95);
+        draw_set_color(_c_panel);
+        draw_roundrect_ext(300, 50, 960, 560, 24, 24, false);
+        draw_set_alpha(1);
+        draw_set_color(_c_ink);
+        draw_roundrect_ext(300, 50, 960, 560, 24, 24, true);
+
+        var _ready_info = toy_game_info(toy_game);
+        var _is_dodge   = (toy_game == "dodge");
+        draw_set_halign(fa_center);
+        draw_set_valign(fa_middle);
+        draw_heading(630, 100, _ready_info.name, 3);
 
         draw_set_valign(fa_top);
         var _controls =
             "Move " + pet_name + ": A / D or Left / Right arrow keys\n" +
             "Catch as many falling toys as you can in " + string(toy_round_seconds) + " seconds.\n" +
-            "Esc: leave the round (an unfinished round gives no rewards)";
-        draw_text_ext_transformed(630, 150, _controls, 22, 600 / 1.2, 1.2, 1.2, 0);
+            "Esc: leave the round (no rewards; the Energy stays spent)";
+        if (_is_dodge)
+        {
+            _controls =
+                "Move " + pet_name + ": W A S D or the arrow keys\n" +
+                "Dodge the bouncing toys. One bump ends the round!\n" +
+                "From " + string(dodge_spawn_times[0]) + "s, more toys join and speed up (up to " + string(dodge_max_toys) + ").\n" +
+                "Esc: leave the round (no rewards; the Energy stays spent)";
+        }
+        draw_text_ext_transformed(630, 140, _controls, 20, 600 / 1.1, 1.1, 1.1, 0);
 
         // Practice or reward, shown live until Start locks it in
         var _practice_now = (toy_cooldown_timer > 0);
@@ -816,28 +936,216 @@ switch (game_state)
         var _mode_text =
             "Each toy caught: +" + string(toy_coins_per_toy) + " coin and +" + string(toy_happiness_per_toy) + " Happiness\n" +
             "(up to " + string(toy_coin_cap) + " coins and " + string(toy_happiness_cap) + " Happiness per round)";
+        if (_is_dodge)
+        {
+            _mode_text =
+                "Every full " + string(dodge_reward_step) + " seconds: +" + string(dodge_coins_per_step) + " coins and +"
+                + string(dodge_happiness_per_step) + " Happiness\n(up to " + string(dodge_coins_per_step * dodge_reward_steps_max)
+                + " coins and " + string(dodge_happiness_per_step * dodge_reward_steps_max) + " Happiness at "
+                + string(dodge_reward_step * dodge_reward_steps_max) + " seconds)";
+        }
         if (_practice_now)
         {
             _mode_title = "PRACTICE ROUND";
             _mode_text =
-                "Toy Catch is cooling down, so this round gives no rewards.\n" +
+                "Minigame rewards are cooling down, so this round gives no rewards.\n" +
                 "Rewards return in " + string(ceil(toy_cooldown_timer)) + "s.";
         }
         draw_set_color(_practice_now ? _c_practice_bg : _c_reward_bg);
-        draw_roundrect_ext(340, 270, 920, 450, 18, 18, false);
+        draw_roundrect_ext(340, 262, 920, 412, 18, 18, false);
         draw_set_color(_practice_now ? _c_energy : _c_leaf);
-        draw_roundrect_ext(340, 270, 920, 450, 18, 18, true);
-        draw_roundrect_ext(341, 271, 919, 449, 17, 17, true);
+        draw_roundrect_ext(340, 262, 920, 412, 18, 18, true);
+        draw_roundrect_ext(341, 263, 919, 411, 17, 17, true);
         draw_set_color(_c_ink);
         draw_set_valign(fa_middle);
-        draw_heading(630, 310, _mode_title, 2);
+        draw_heading(630, 296, _mode_title, 2);
         draw_set_valign(fa_top);
-        draw_text_ext_transformed(630, 345, _mode_text, 22, 540 / 1.2, 1.2, 1.2, 0);
+        draw_text_ext_transformed(630, 326, _mode_text, 22, 540 / 1.15, 1.15, 1.15, 0);
+
+        // Energy: the cost, or what is missing (Start is disabled then)
+        draw_set_valign(fa_middle);
+        var _ready_energy = round(energy);
+        if (toy_game_affordable(_ready_info))
+        {
+            draw_set_color(_c_ink);
+            draw_text_transformed(630, 444, "Start costs " + string(_ready_info.energy) + " Energy ("
+                + pet_name + " has " + string(_ready_energy) + ")", 1.25, 1.25, 0);
+        }
+        else
+        {
+            draw_set_color(_c_accent);
+            draw_text_transformed(630, 444, "Needs " + string(_ready_info.energy) + " Energy (" + pet_name
+                + " has " + string(_ready_energy) + "). Rest first!", 1.25, 1.25, 0);
+        }
+        draw_set_color(_c_ink);
         break;
 
     // --- Toy Catch: round in progress --------------------------------------
     case "toy_play":
-        // Falling toys: a ball, a ball of yarn and a toy block
+        if (toy_game == "dodge")
+        {
+            // Toy Dodge: the walls and mat are drawn under Mochi (above).
+            // Five toy shapes, each filling its collision circle: ball, yarn,
+            // block, star and ring.
+            var _qr = dodge_toy_radius;
+            var _q_list = dodge_toys;
+            var _q_count = array_length(_q_list) + (is_undefined(dodge_pending) ? 0 : 1);
+            for (var _qi = 0; _qi < _q_count; _qi++)
+            {
+                var _q_is_pending = (_qi >= array_length(_q_list));
+                var _qt  = _q_is_pending ? dodge_pending : _q_list[_qi];
+                var _dqx  = _qt.x;
+                var _dqy  = _qt.y;
+                var _qsp = _qt.spin;
+
+                if (_q_is_pending)
+                {
+                    // Entry marker: a pulsing ring, an arrow showing where the
+                    // toy will head, and a faint preview of the toy itself
+                    var _q_pulse = 0.5 + 0.5 * sin(current_time / 90);
+                    draw_set_color(_c_accent);
+                    draw_circle(_dqx, _dqy, _qr + 8 + 4 * _q_pulse, true);
+                    draw_circle(_dqx, _dqy, _qr + 9 + 4 * _q_pulse, true);
+                    var _q_dir = point_direction(0, 0, _qt.vx, _qt.vy);
+                    var _q_tip_x = _dqx + lengthdir_x(_qr + 40, _q_dir);
+                    var _q_tip_y = _dqy + lengthdir_y(_qr + 40, _q_dir);
+                    draw_line_width(_dqx + lengthdir_x(_qr + 14, _q_dir), _dqy + lengthdir_y(_qr + 14, _q_dir), _q_tip_x, _q_tip_y, 3);
+                    draw_triangle(_q_tip_x + lengthdir_x(10, _q_dir), _q_tip_y + lengthdir_y(10, _q_dir),
+                                  _q_tip_x + lengthdir_x(8, _q_dir + 120), _q_tip_y + lengthdir_y(8, _q_dir + 120),
+                                  _q_tip_x + lengthdir_x(8, _q_dir - 120), _q_tip_y + lengthdir_y(8, _q_dir - 120), false);
+                    draw_set_alpha(0.35);
+                }
+
+                switch (_qt.kind)
+                {
+                    case 0:     // ball with a stripe
+                        draw_set_color(_c_happiness);
+                        draw_circle(_dqx, _dqy, _qr, false);
+                        draw_set_color(c_white);
+                        draw_line_width(_dqx + lengthdir_x(_qr, _qsp), _dqy + lengthdir_y(_qr, _qsp),
+                                        _dqx - lengthdir_x(_qr, _qsp), _dqy - lengthdir_y(_qr, _qsp), 5);
+                        draw_set_color(_c_ink);
+                        draw_circle(_dqx, _dqy, _qr, true);
+                        break;
+
+                    case 1:     // ball of yarn
+                        draw_set_color(_c_energy);
+                        draw_circle(_dqx, _dqy, _qr, false);
+                        draw_set_color(_c_panel);
+                        for (var _qw = -1; _qw <= 1; _qw++)
+                        {
+                            var _qox = lengthdir_x(_qw * 8, _qsp + 90);
+                            var _qoy = lengthdir_y(_qw * 8, _qsp + 90);
+                            var _qhalf = sqrt(sqr(_qr) - sqr(_qw * 8)) - 3;
+                            draw_line_width(_dqx + _qox - lengthdir_x(_qhalf, _qsp), _dqy + _qoy - lengthdir_y(_qhalf, _qsp),
+                                            _dqx + _qox + lengthdir_x(_qhalf, _qsp), _dqy + _qoy + lengthdir_y(_qhalf, _qsp), 2);
+                        }
+                        draw_set_color(_c_ink);
+                        draw_circle(_dqx, _dqy, _qr, true);
+                        break;
+
+                    case 2:     // toy block (corners just past the circle)
+                        var _qcx = [];
+                        var _qcy = [];
+                        for (var _qc = 0; _qc < 4; _qc++)
+                        {
+                            _qcx[_qc] = _dqx + lengthdir_x(_qr * 1.1, _qsp + 45 + 90 * _qc);
+                            _qcy[_qc] = _dqy + lengthdir_y(_qr * 1.1, _qsp + 45 + 90 * _qc);
+                        }
+                        draw_set_color(_c_fullness);
+                        draw_triangle(_qcx[0], _qcy[0], _qcx[1], _qcy[1], _qcx[2], _qcy[2], false);
+                        draw_triangle(_qcx[0], _qcy[0], _qcx[2], _qcy[2], _qcx[3], _qcy[3], false);
+                        draw_set_color(_c_ink);
+                        for (var _qe = 0; _qe < 4; _qe++)
+                        {
+                            var _qn = (_qe + 1) mod 4;
+                            draw_line_width(_qcx[_qe], _qcy[_qe], _qcx[_qn], _qcy[_qn], 2);
+                        }
+                        break;
+
+                    case 3:     // star
+                        draw_set_color(_c_coin);
+                        for (var _qs = 0; _qs < 5; _qs++)
+                        {
+                            var _qa = _qsp + 90 + _qs * 72;
+                            draw_triangle(_dqx, _dqy,
+                                _dqx + lengthdir_x(_qr * 1.15, _qa), _dqy + lengthdir_y(_qr * 1.15, _qa),
+                                _dqx + lengthdir_x(_qr * 0.5, _qa + 36), _dqy + lengthdir_y(_qr * 0.5, _qa + 36), false);
+                            draw_triangle(_dqx, _dqy,
+                                _dqx + lengthdir_x(_qr * 1.15, _qa), _dqy + lengthdir_y(_qr * 1.15, _qa),
+                                _dqx + lengthdir_x(_qr * 0.5, _qa - 36), _dqy + lengthdir_y(_qr * 0.5, _qa - 36), false);
+                        }
+                        draw_set_color(_c_ink);
+                        for (var _qs2 = 0; _qs2 < 5; _qs2++)
+                        {
+                            var _qa2 = _qsp + 90 + _qs2 * 72;
+                            draw_line_width(_dqx + lengthdir_x(_qr * 1.15, _qa2), _dqy + lengthdir_y(_qr * 1.15, _qa2),
+                                            _dqx + lengthdir_x(_qr * 0.5, _qa2 + 36), _dqy + lengthdir_y(_qr * 0.5, _qa2 + 36), 2);
+                            draw_line_width(_dqx + lengthdir_x(_qr * 0.5, _qa2 + 36), _dqy + lengthdir_y(_qr * 0.5, _qa2 + 36),
+                                            _dqx + lengthdir_x(_qr * 1.15, _qa2 + 72), _dqy + lengthdir_y(_qr * 1.15, _qa2 + 72), 2);
+                        }
+                        break;
+
+                    default:    // ring
+                        draw_set_color(_c_leaf);
+                        draw_circle(_dqx, _dqy, _qr, false);
+                        draw_set_color(toy_is_practice ? _c_practice_bg : _c_reward_bg);
+                        draw_circle(_dqx, _dqy, _qr * 0.45, false);
+                        draw_set_color(_c_ink);
+                        draw_circle(_dqx, _dqy, _qr, true);
+                        draw_circle(_dqx, _dqy, _qr * 0.45, true);
+                        break;
+                }
+                draw_set_alpha(1);
+            }
+
+            // Top bar: time survived, reward progress and round type
+            draw_set_alpha(0.95);
+            draw_set_color(_c_panel);
+            draw_roundrect_ext(40, 16, 1240, 96, 20, 20, false);
+            draw_set_alpha(1);
+            draw_set_color(_c_ink);
+            draw_roundrect_ext(40, 16, 1240, 96, 20, 20, true);
+
+            draw_set_valign(fa_middle);
+            draw_set_halign(fa_left);
+            draw_heading(70, 56, "Time: " + string_format(dodge_elapsed, 1, 1) + "s", 2);
+
+            draw_set_halign(fa_center);
+            if (toy_is_practice)
+            {
+                draw_text_transformed(640, 44, "Practice round", 1.4, 1.4, 0);
+                draw_text_transformed(640, 74, "No rewards this time", 1.1, 1.1, 0);
+            }
+            else
+            {
+                var _q_steps = dodge_steps_for(dodge_elapsed);
+                draw_text_transformed(640, 44, "Reward so far: " + string(_q_steps * dodge_coins_per_step) + " coins", 1.4, 1.4, 0);
+                if (_q_steps >= dodge_reward_steps_max)
+                {
+                    draw_set_color(_c_leaf_dark);
+                    draw_text_transformed(640, 74, "Max reward reached!", 1.2, 1.2, 0);
+                }
+                else
+                {
+                    var _q_next_at = (_q_steps + 1) * dodge_reward_step;
+                    var _q_wait    = max(0, _q_next_at - dodge_elapsed);
+                    draw_set_color((_q_wait <= 2) ? _c_accent : _c_ink);
+                    draw_text_transformed(640, 74, "Next +" + string(dodge_coins_per_step) + " coins at " + string(_q_next_at)
+                        + "s (in " + string(ceil(_q_wait)) + "s)", 1.1, 1.1, 0);
+                }
+                draw_set_color(_c_ink);
+            }
+
+            draw_set_halign(fa_right);
+            draw_set_color(toy_is_practice ? _c_energy : _c_leaf);
+            draw_text_transformed(1210, 44, toy_is_practice ? "PRACTICE" : "REWARD ROUND", 1.5, 1.5, 0);
+            draw_set_color(_c_ink);
+            draw_text_transformed(1210, 74, "Esc: leave (no rewards)", 1, 1, 0);
+            break;
+        }
+
+        // Toy Catch: falling toys: a ball, a ball of yarn and a toy block
         var _r = toy_radius;
         for (var _t = 0; _t < array_length(toys); _t++)
         {
@@ -927,19 +1235,27 @@ switch (game_state)
 
         draw_set_halign(fa_center);
         draw_set_valign(fa_middle);
-        draw_heading(630, 105, toy_is_practice ? "Practice Complete!" : "Time's Up!", 3);
+        var _res_dodge = (toy_game == "dodge");
+        var _res_title = toy_is_practice ? "Practice Complete!" : "Time's Up!";
+        var _res_score = "Toys caught: " + string(toy_score);
+        if (_res_dodge)
+        {
+            _res_title = "Bonk! Round Over";
+            _res_score = "Time survived: " + string_format(dodge_elapsed, 1, 1) + " seconds";
+        }
+        draw_heading(630, 105, _res_title, 3);
         // Score line: same playful font and 75% size as the reward line, so
         // the headline above stays the largest text (reward and practice
         // results share this line)
         if (font_exists(heading_font))
         {
             draw_set_font(heading_font);
-            draw_text_transformed(630, 172, "Toys caught: " + string(toy_score), 0.75, 0.75, 0);
+            draw_text_transformed(630, 172, _res_score, 0.75, 0.75, 0);
             draw_set_font(-1);
         }
         else
         {
-            draw_text_transformed(630, 172, "Toys caught: " + string(toy_score), 1.5, 1.5, 0);
+            draw_text_transformed(630, 172, _res_score, 1.5, 1.5, 0);
         }
 
         draw_set_color(toy_is_practice ? _c_practice_bg : _c_reward_bg);
@@ -1013,16 +1329,26 @@ switch (game_state)
 
             // Balance change, cap and cooldown in body text
             var _reward_note = "Coins: " + string(toy_coins_before) + " -> " + string(toy_coins_after);
-            if (toy_score * toy_coins_per_toy > toy_coin_cap)
+            // Happiness the round earned before the 100 limit
+            var _happy_earned = min(toy_score * toy_happiness_per_toy, toy_happiness_cap);
+            if (_res_dodge)
+            {
+                _happy_earned = (toy_reward_coins / dodge_coins_per_step) * dodge_happiness_per_step;
+                if (toy_reward_coins >= dodge_coins_per_step * dodge_reward_steps_max)
+                {
+                    _reward_note += " (max reward)";
+                }
+            }
+            else if (toy_score * toy_coins_per_toy > toy_coin_cap)
             {
                 _reward_note += " (max " + string(toy_coin_cap) + " per round)";
             }
             _reward_note += "\n";
-            if (round(toy_reward_happiness) < min(toy_score * toy_happiness_per_toy, toy_happiness_cap))
+            if (round(toy_reward_happiness) < _happy_earned)
             {
                 _reward_note += pet_name + "'s Happiness is full!\n";
             }
-            _reward_note += "Play is practice only for the next " + string(toy_cooldown_seconds) + "s.";
+            _reward_note += "Both games are practice only for the next " + string(toy_cooldown_seconds) + "s.";
             draw_set_halign(fa_center);
             draw_set_valign(fa_top);
             draw_text_ext_transformed(630, 350, _reward_note, 22, 540 / 1.2, 1.2, 1.2, 0);
@@ -1032,7 +1358,9 @@ switch (game_state)
             draw_heading(630, 265, "No reward", 2);
             draw_set_valign(fa_top);
             draw_text_ext_transformed(630, 305,
-                "No toys caught this time.\nNo cooldown started, so you can try again right away.",
+                (_res_dodge ? "Survive " + string(dodge_reward_step) + " seconds to earn a reward."
+                            : "No toys caught this time.")
+                + "\nNo cooldown started, so you can try again right away.",
                 22, 540 / 1.2, 1.2, 1.2, 0);
         }
         break;
@@ -1428,7 +1756,24 @@ if (debug_mode && debug_panel_open)
             pet_name + " goes back to a Baby with no growth, " + string(start_coins) + " coins, every need at "
             + string(start_stat) + " and no cooldowns. The Adult celebration can show again.\n\n"
             + "Only the debug save is changed. The normal save is not touched.";
-        draw_text_ext_transformed((_dp.x1 + _dp.x2) / 2, 250, _reset_text, 22, 420 / 1.2, 1.2, 1.2, 0);
+        draw_text_ext_transformed((_dp.x1 + _dp.x2) / 2, 200, _reset_text, 24, 600 / 1.3, 1.3, 1.3, 0);
+    }
+    else
+    {
+        // Column titles, the divider between the columns, and the lines above
+        // the footer and the Reset area
+        draw_set_valign(fa_middle);
+        draw_set_halign(fa_left);
+        draw_set_color(_c_disabled_text);
+        draw_text_transformed(debug_left_x1, debug_column_y, "NEEDS", 1.1, 1.1, 0);
+        draw_text_transformed(debug_right_x1, debug_column_y, "GROWTH, COINS AND MINIGAMES", 1.1, 1.1, 0);
+        draw_set_color(_c_bar_back);
+        var _dbg_mid_x = (debug_left_x2 + debug_right_x1) / 2;
+        draw_line_width(_dbg_mid_x, debug_column_y - 10, _dbg_mid_x, debug_footer_y - 16, 2);
+        draw_line_width(debug_left_x1, debug_footer_y, debug_right_x2, debug_footer_y, 2);
+        draw_line_width(debug_left_x1, debug_reset_line_y, debug_right_x2, debug_reset_line_y, 2);
+        draw_set_color(_c_disabled_text);
+        draw_text_transformed(debug_left_x1 + 228, 612, "Debug profile only. Asks before resetting.", 1, 1, 0);
     }
 
     var _dbg_colors = [_c_fullness, _c_happiness, _c_energy];
@@ -1436,15 +1781,15 @@ if (debug_mode && debug_panel_open)
     {
         var _dbg_value   = debug_values[_row];
         var _dbg_label_y = debug_label_y[_row];
-        var _dbg_track_y = _dbg_label_y + 40;
+        var _dbg_track_y = _dbg_label_y + debug_track_dy;
 
         // Name and live value
         draw_set_color(_c_ink);
         draw_set_valign(fa_top);
         draw_set_halign(fa_left);
-        draw_text_transformed(420, _dbg_label_y, debug_stat_names[_row], 1.3, 1.3, 0);
+        draw_text_transformed(debug_left_x1, _dbg_label_y, debug_stat_names[_row], 1.3, 1.3, 0);
         draw_set_halign(fa_right);
-        draw_text_transformed(860, _dbg_label_y, string(_dbg_value) + " / 100", 1.3, 1.3, 0);
+        draw_text_transformed(debug_left_x2, _dbg_label_y, string(_dbg_value) + " / 100", 1.3, 1.3, 0);
 
         // Slider track, fill and knob
         draw_set_color(_c_bar_back);
@@ -1463,26 +1808,172 @@ if (debug_mode && debug_panel_open)
         draw_circle(_knob_x, _dbg_track_y, 12, true);
     }
 
-    // -, +, Apply, Cancel and Reset Debug Save buttons, or the confirm buttons
-    draw_set_halign(fa_center);
-    draw_set_valign(fa_middle);
+    // Right column label rows: the name on the left, what Mochi has right
+    // now on the right (same layout as the needs)
+    if (!debug_reset_confirm)
+    {
+        var _right_names = ["Stage", "Coins (0 or more)", "Reward cooldown"];
+        var _right_now   = [
+            "Now: " + growth_stage_names[growth_stage_index(growth_seconds)],
+            "Now: " + string(coins),
+            (toy_cooldown_timer > 0) ? "Now: " + string(ceil(toy_cooldown_timer)) + "s left" : "Now: none"
+        ];
+        var _right_y = [debug_stage_label_y, debug_coins_label_y, debug_cool_label_y];
+        draw_set_valign(fa_top);
+        for (var _rr = 0; _rr < 3; _rr++)
+        {
+            draw_set_halign(fa_left);
+            draw_set_color(_c_ink);
+            draw_text_transformed(debug_right_x1, _right_y[_rr], _right_names[_rr], 1.3, 1.3, 0);
+            draw_set_halign(fa_right);
+            draw_set_color(_c_disabled_text);
+            draw_text_transformed(debug_right_x2, _right_y[_rr] + 2, _right_now[_rr], 1.1, 1.1, 0);
+        }
+    }
+
+    // -, +, Stage, Coins box, cooldown tick box, Apply, Cancel and Reset
+    // Debug Save, or the confirm buttons
     var _dbg_draw_list = debug_reset_confirm ? debug_confirm_buttons : debug_buttons;
     for (var _d = 0; _d < array_length(_dbg_draw_list); _d++)
     {
         var _db = _dbg_draw_list[_d];
         var _db_hover = (_d == debug_hover_index);
-        draw_set_color(_db_hover ? _c_button_hi : _c_button);
+        var _db_kind  = (_db[$ "kind"] ?? "");
+        var _db_on    = true;       // drawn as usable
+        if (_db.action == "dbg_apply" && debug_coins_text == "")
+        {
+            _db_on = false;
+        }
+        draw_set_halign(fa_center);
+        draw_set_valign(fa_middle);
+
+        if (_db_kind == "field")
+        {
+            // Coins box: white, accent outline while typing, blinking caret
+            draw_set_color(c_white);
+            draw_roundrect_ext(_db.x1, _db.y1, _db.x2, _db.y2, 10, 10, false);
+            draw_set_color((debug_coins_focus || _db_hover) ? _c_accent : _c_ink);
+            draw_roundrect_ext(_db.x1, _db.y1, _db.x2, _db.y2, 10, 10, true);
+            if (debug_coins_focus)
+            {
+                draw_roundrect_ext(_db.x1 + 1, _db.y1 + 1, _db.x2 - 1, _db.y2 - 1, 9, 9, true);
+            }
+            draw_set_halign(fa_left);
+            var _field_y = (_db.y1 + _db.y2) / 2;
+            if (debug_coins_text == "")
+            {
+                draw_set_color(_c_accent);
+                draw_text_transformed(_db.x1 + 12, _field_y, debug_coins_focus ? "" : "Type a number", 1.2, 1.2, 0);
+            }
+            else
+            {
+                draw_set_color(_c_ink);
+                draw_text_transformed(_db.x1 + 12, _field_y, debug_coins_text, 1.4, 1.4, 0);
+            }
+            if (debug_coins_focus && (current_time div 500) mod 2 == 0)
+            {
+                var _caret_dx = _db.x1 + 12 + string_width(debug_coins_text) * 1.4 + 2;
+                draw_set_color(_c_ink);
+                draw_line_width(_caret_dx, _field_y - 11, _caret_dx, _field_y + 11, 2);
+            }
+            continue;
+        }
+
+        if (_db_kind == "toggle")
+        {
+            // Tick box with the cooldown left, so it is clear what it clears
+            draw_set_color(_db_hover ? _c_button_hi : _c_panel);
+            draw_roundrect_ext(_db.x1, _db.y1, _db.x2, _db.y2, 10, 10, false);
+            draw_set_color(_db_hover ? _c_accent : _c_ink);
+            draw_roundrect_ext(_db.x1, _db.y1, _db.x2, _db.y2, 10, 10, true);
+            var _box_y = (_db.y1 + _db.y2) / 2;
+            draw_set_color(c_white);
+            draw_rectangle(_db.x1 + 12, _box_y - 10, _db.x1 + 32, _box_y + 10, false);
+            draw_set_color(_c_ink);
+            draw_rectangle(_db.x1 + 12, _box_y - 10, _db.x1 + 32, _box_y + 10, true);
+            if (debug_clear_cooldown)
+            {
+                draw_set_color(_c_leaf_dark);
+                draw_line_width(_db.x1 + 15, _box_y, _db.x1 + 21, _box_y + 6, 3);
+                draw_line_width(_db.x1 + 21, _box_y + 6, _db.x1 + 30, _box_y - 7, 3);
+            }
+            draw_set_halign(fa_left);
+            draw_set_color(_c_ink);
+            draw_text_transformed(_db.x1 + 44, _box_y, _db.label, 1.2, 1.2, 0);
+            draw_set_halign(fa_right);
+            draw_set_color(debug_clear_cooldown ? _c_leaf_dark : _c_disabled_text);
+            draw_text_transformed(_db.x2 - 12, _box_y, debug_clear_cooldown ? "on Apply" : "off", 1.1, 1.1, 0);
+            continue;
+        }
+
+        if (_db_kind == "quiet")
+        {
+            // Reset Debug Save: small, no fill, thin outline, so it never
+            // reads like the Apply button
+            if (_db_hover)
+            {
+                draw_set_color(_c_danger_hi);
+                draw_roundrect_ext(_db.x1, _db.y1, _db.x2, _db.y2, 10, 10, false);
+            }
+            draw_set_color(_db_hover ? _c_danger : _c_disabled_text);
+            draw_roundrect_ext(_db.x1, _db.y1, _db.x2, _db.y2, 10, 10, true);
+            draw_set_color(_c_danger);
+            draw_text_transformed((_db.x1 + _db.x2) / 2, (_db.y1 + _db.y2) / 2, _db.label, 1.15, 1.15, 0);
+            continue;
+        }
+
+        // Stage buttons: the chosen stage is filled with a heavy accent
+        // outline; the others are plain and grey until hovered
+        var _db_stage    = (_db_kind == "stage");
+        var _db_selected = _db_stage && (_db.row == debug_stage);
+        if (!_db_on)
+        {
+            draw_set_color(_c_bar_back);
+        }
+        else if (_db_selected)
+        {
+            draw_set_color(_c_button);
+        }
+        else
+        {
+            draw_set_color(_db_hover ? _c_button_hi : (_db_stage ? _c_panel : _c_button));
+        }
         draw_roundrect_ext(_db.x1, _db.y1, _db.x2, _db.y2, 12, 12, false);
-        draw_set_color(_db_hover ? _c_accent : _c_ink);
+        if (!_db_on)
+        {
+            draw_set_color(_c_disabled_text);
+        }
+        else if (_db_hover || _db_selected)
+        {
+            draw_set_color(_c_accent);
+        }
+        else
+        {
+            draw_set_color(_db_stage ? _c_disabled_text : _c_ink);
+        }
         draw_roundrect_ext(_db.x1, _db.y1, _db.x2, _db.y2, 12, 12, true);
-        if (_db_hover)
+        if (_db_hover || _db_selected)
         {
             draw_roundrect_ext(_db.x1 + 1, _db.y1 + 1, _db.x2 - 1, _db.y2 - 1, 11, 11, true);
         }
+        if (_db_selected)
+        {
+            draw_roundrect_ext(_db.x1 + 2, _db.y1 + 2, _db.x2 - 2, _db.y2 - 2, 10, 10, true);
+        }
         // Reset actions are labelled in the warning colour
-        draw_set_color((_db[$ "danger"] ?? false) ? _c_accent : _c_ink);
-        draw_text_transformed((_db.x1 + _db.x2) / 2, (_db.y1 + _db.y2) / 2, _db.label, 1.5, 1.5, 0);
+        if (!_db_on || (_db_stage && !_db_selected && !_db_hover))
+        {
+            draw_set_color(_c_disabled_text);
+        }
+        else
+        {
+            draw_set_color((_db[$ "danger"] ?? false) ? _c_accent : _c_ink);
+        }
+        var _db_scale = _db_stage ? 1.3 : 1.5;
+        draw_text_transformed((_db.x1 + _db.x2) / 2, (_db.y1 + _db.y2) / 2, _db.label, _db_scale, _db_scale, 0);
     }
+    draw_set_halign(fa_left);
+    draw_set_valign(fa_top);
 }
 
 // ---------------------------------------------------------------------------
